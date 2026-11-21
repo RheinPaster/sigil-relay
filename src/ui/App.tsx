@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
-import type { Action, GameState, MenuItem, MoveId, Snap } from "../engine/types"
+import { CARDS } from "../cards/catalog"
+import { HEROES, HERO_ORDER } from "../cards/roster"
+import { AP_PER_TURN } from "../engine/game"
+import type { Action, GameState, Hero } from "../engine/types"
 import { Battlefield } from "./Battlefield"
 import { Hand } from "./Hand"
-import { names, reasonText } from "./presentation"
-import type { LogLine } from "./presentation"
 import "./style.css"
 
-type Overlay = "guide" | "log" | { key: MenuItem["key"]; revision: number } | null
-type Props = { state: GameState; lines: readonly LogLine[]; dispatch: (action: Action) => void; restart: () => void }
-const moveKeys = ["basic", "skill", "ultimate", "switch"] as const
-const glyphs = { basic: "↗", skill: "✦", ultimate: "✴", switch: "⇄" } as const
+type Overlay = "guide" | "log" | { card: string } | null
+type Props = { state: GameState; lines: readonly LogLineLike[]; dispatch: (action: Action) => void; restart: () => void }
+type LogLineLike = { round: number; text: string; tone: string }
 
 function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -26,39 +26,33 @@ function Dialog({ title, close, children }: { title: string; close: () => void; 
   </dialog>
 }
 
-function PairGuide() {
-  return <section className="pair-guide" aria-label="状态组合速查"><h3>组合速查</h3>
+export function PairGuide() {
+  return <section className="pair-guide" aria-label="组合速查"><h3>组合速查</h3>
     <div className="pair-list">{([
-      ["A", "B", "削弱", "下回合输出 −2"], ["A", "C", "直伤", "立即伤害 3"], ["B", "C", "恢复", "目标回复 3"],
+      ["A", "B", "削弱", "目标下回合输出 −3"], ["A", "C", "直伤", "立即伤害 4"], ["B", "C", "恢复", "目标回复 4"],
     ] as const).map(([a, b, title, effect]) => <div className="pair" key={a + b} title={effect}>
-      <span className={"mark-chip mark-" + a}>{a}</span><i>+</i><span className={"mark-chip mark-" + b}>{b}</span><strong>{title}</strong><small>{effect}</small>
+      <span className={"mark-chip mark-" + a}>{a}</span><i>+</i><span className={"mark-chip mark-" + b}>{b}</span>
+      <strong>{title}</strong><small>{effect}</small>
     </div>)}</div>
   </section>
-}
-
-function moveText(state: GameState, key: MoveId | "switch") {
-  const hero = state.teams.player.active
-  if (key === "switch" || !hero) return "选择替补"
-  const move = state.heroes[hero].moves[key]
-  return move.damage + " 伤" + (move.marks.length ? " · " + move.marks.join("→") : "")
 }
 
 export function App({ state, lines, dispatch, restart }: Props) {
   const [overlay, setOverlay] = useState<Overlay>(null)
   const close = () => setOverlay(null)
-  const player = state.teams.player
-  const menu = state.menu.player
+  const player = state.player
   const finished = state.phase.kind === "finished"
-  const turnLabel = state.phase.kind === "finished" ? "对战结束" : state.phase.side === "player" ? "你的回合" : "对手回合"
-  const choiceItem = overlay && typeof overlay === "object" && overlay.revision === state.revision
-    ? menu.find(i => i.key === overlay.key) : undefined
-  function useItem(item: Snap<MenuItem>) {
-    if (!item.playable) return
-    if (item.choices.length > 1) setOverlay({ key: item.key, revision: state.revision })
-    else dispatch(item.choices[0].action)
+  const alive = state.enemies.map((enemy, index) => ({ enemy, index })).filter(e => e.enemy.hp > 0)
+
+  function playCard(cardId: string) {
+    if (CARDS[cardId].aim !== "enemy") { dispatch({ type: "play", card: cardId }); return }
+    if (alive.length === 1) { dispatch({ type: "play", card: cardId, target: alive[0].index }); return }
+    setOverlay({ card: cardId })
   }
-  const end = menu.find(item => item.key === "end")
+
+  const targetCard = overlay && typeof overlay === "object" ? CARDS[overlay.card] : null
   const latest = lines.at(-1)?.text ?? "对战开始"
+
   return <>
     <header className="masthead"><div className="mast-inner">
       <div className="wordmark"><span className="brand-mark" aria-hidden="true"><i /><i /></span><b>合印</b><span className="brand-mode">小队对战</span></div>
@@ -67,49 +61,63 @@ export function App({ state, lines, dispatch, restart }: Props) {
     </div></header>
     <main>
       <div className="page-heading"><div className="heading-left"><h1>对战台</h1>
-        <span className={"turn-indicator" + (state.phase.kind === "turn" && state.phase.side === "opponent" ? " enemy-turn" : "")}><i />{turnLabel}</span></div>
+        <span className="turn-indicator"><i />{finished ? "对战结束" : "你的回合"}</span></div>
         <div className="round-counter"><span>回合</span><b>{String(state.round).padStart(2, "0")}</b></div>
       </div>
+
       <div className="play-grid">
         <Battlefield state={state} latest={latest} openLog={() => setOverlay("log")} />
         <aside className="command">
-          {state.phase.kind === "finished" ? <div className="result"><span className="result-emblem" aria-hidden="true">◇</span>
-            <h2>{state.phase.winner === "player" ? "我方胜利" : "对手胜利"}</h2><p>对战结束于第 {state.round} 回合。</p>
+          {finished ? <div className="result"><span className="result-emblem" aria-hidden="true">◇</span>
+            <h2>{state.phase.kind === "finished" && state.phase.winner === "player" ? "我方胜利" : "我方全灭"}</h2>
+            <p>对战结束于第 {state.round} 回合。</p>
             <button className="end-button" onClick={() => { close(); restart() }}>再来一局 <span>↻</span></button>
             <button className="text-button" onClick={() => setOverlay("log")}>查看本局战报 ↗</button></div> :
           <>
             <div className="command-heading"><h2>行动区</h2><span className="ap-label">剩余费用</span>
               <div className="ap-pips" aria-hidden="true">{[1, 2, 3, 4].map(n => <i key={n} className={n <= player.ap ? "on" : ""} />)}</div>
-              <b className="ap-value">{player.ap}<small> / 4</small></b></div>
-            <div className="action-grid">{moveKeys.map(key => {
-              const item = menu.find(entry => entry.key === key)!
-              return <button className={"move-button action-" + key} key={key} disabled={!item.playable}
-                title={reasonText(item.reason) || item.choices.map(c => c.preview).join("\n")} onClick={() => useItem(item)}>
-                <span className="move-top"><b className="move-glyph" aria-hidden="true">{glyphs[key]}</b><small>{item.cost} 费</small></span>
-                <strong>{names[key]}</strong><span className="move-desc">{reasonText(item.reason) || moveText(state, key)}</span>
+              <b className="ap-value">{player.ap}<small> / {AP_PER_TURN}</small></b></div>
+            <div className="action-grid">{HERO_ORDER.map((hero: Hero) => {
+              const unit = player.units[hero]
+              const down = unit.hp <= 0
+              const active = hero === player.active
+              const disabled = down || active || player.ap < 1
+              return <button className="move-button" key={hero} disabled={disabled}
+                title={active ? "正在出战" : down ? "已倒下" : "花 1 费换入"}
+                onClick={() => dispatch({ type: "switch", to: hero })}>
+                <span className="move-top"><b className="move-glyph" aria-hidden="true">⇄</b><small>1 费</small></span>
+                <strong>{hero} · {HEROES[hero].role}</strong>
+                <span className="move-desc">{down ? "已倒下" : active ? "出战中" : unit.hp + " / " + unit.maxHp}</span>
               </button>
             })}</div>
-            {end && <button className="end-button" disabled={!end.playable} onClick={() => useItem(end)}><strong>{turnLabel === "对手回合" ? "对手行动中" : "结束回合"}</strong><small>{end.cost} 费</small><span aria-hidden="true">→</span></button>}
+            <button className="end-button" onClick={() => dispatch({ type: "end" })}>
+              <strong>结束回合</strong><small>0 费</small><span aria-hidden="true">→</span>
+            </button>
           </>}
         </aside>
       </div>
+
       <PairGuide />
-      <Hand state={state} use={useItem} />
+      <Hand state={state} play={playCard} />
     </main>
 
-    {choiceItem && <Dialog title={choiceItem.key === "switch" ? "选择换入单位" : "选择「" + choiceItem.key + "」的目标"} close={close}>
-      <div className="choice-list">{choiceItem.choices.map(c => <button key={c.label} onClick={() => { close(); dispatch(c.action) }}>
-        <strong>{c.label}</strong><small>{c.preview}</small><span aria-hidden="true">→</span></button>)}</div>
+    {targetCard && <Dialog title={"选择「" + targetCard.name + "」的目标"} close={close}>
+      <div className="choice-list">{alive.map(({ enemy, index }) => <button key={enemy.id}
+        onClick={() => { close(); dispatch({ type: "play", card: targetCard.id, target: index }) }}>
+        <strong>{enemy.name}</strong>
+        <small>{enemy.hp} / {enemy.maxHp} 生命{enemy.mark ? " · 状态 " + enemy.mark : ""}</small>
+        <span aria-hidden="true">→</span></button>)}</div>
     </Dialog>}
+
     {overlay === "guide" && <Dialog title="对战玩法" close={close}><div className="guide-copy">
-      <p>让对手的三个单位全部倒下即可取胜。只有带「出战」标识的单位能行动、能被攻击。主动换位花 1 费，倒下后自动补位。</p>
-      <p>每回合获得 4 费，结束后余费清零。普攻、技能为当前角色充能 +1，充满 3 点后可花 3 费发动必杀。</p>
-      <PairGuide /><p>同一目标的两个不同标记立即配对并消耗。单个标记保留到目标下个回合结束，同名刷新。B+C 会回复携带标记的目标。</p>
-      <p>起手 3 张，每回合抽 2 张，手牌上限 6。角色专属牌需本人出战，灰色牌面会说明原因。</p></div></Dialog>}
+      <p>打倒场上三只怪即可获胜。每回合 4 点费用，出牌花费用，换人花 1 费。</p>
+      <p>所有伤害和状态都来自手牌。<b>角色专属牌只有该角色出战时才能打</b>。</p>
+      <PairGuide /><p>同一目标身上两个不同状态立即配对并消耗。单个状态保留到目标下个回合结束，同名刷新。</p>
+      <p>起手 5 张，每回合抽 2 张，手牌上限 8，牌库不洗回——每张牌一局只能打一次。</p></div></Dialog>}
+
     {overlay === "log" && <Dialog title="本局战报" close={close}><ol className="log-list">
       {[...lines].reverse().map((line, index) => <li key={lines.length - index} className={"log-" + line.tone}>
         <span>回合 {String(line.round).padStart(2, "0")}</span><b>{line.text}</b></li>)}
     </ol></Dialog>}
-    {finished && <div className="sr-only" role="status">{turnLabel}</div>}
   </>
 }

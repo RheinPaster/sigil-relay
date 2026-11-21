@@ -1,184 +1,163 @@
 import { describe, expect, it } from "vitest"
-import { DECK } from "../src/cards/catalog"
-import { chooseAIAction, chooseTurnAction } from "../src/engine/ai"
-import { draftOf } from "../src/engine/effects"
-import { applyAction, createEngine, createGame } from "../src/engine/game"
-import { makeMenus } from "../src/engine/menu"
-import type { BattleState, CardId, GameState, MenuItem, Side } from "../src/engine/types"
+import { createEnemies } from "../src/cards/enemies"
+import { applyAction, createGame } from "../src/engine/game"
+import type { GameState } from "../src/engine/types"
 
-function fixture(edit: (draft: BattleState) => void = () => {}) {
-  const draft = draftOf(createGame(1).state)
-  edit(draft)
-  draft.menu = makeMenus(draft)
-  return draft
-}
-function choice(s: GameState, key: MenuItem["key"], side: Side = "player") {
-  const action = s.menu[side].find(item => item.key === key)?.choices[0]?.action
-  if (!action) throw new Error("行动不可用 " + key)
-  return action
-}
-function give(s: BattleState, cards: CardId[]) {
-  s.teams.player.hand = cards
-  s.teams.player.deck = DECK.filter(c => !cards.includes(c))
-  s.teams.player.discard = []
+function base(): GameState {
+  return {
+    round: 1,
+    phase: { kind: "turn" },
+    player: {
+      active: "甲",
+      units: {
+        甲: { hp: 13, maxHp: 13, mark: null, markTurns: 0, weak: 0 },
+        乙: { hp: 11, maxHp: 11, mark: null, markTurns: 0, weak: 0 },
+        丙: { hp: 11, maxHp: 11, mark: null, markTurns: 0, weak: 0 },
+      },
+      ap: 4, hand: [], deck: [], discard: [],
+    },
+    enemies: createEnemies(),
+  }
 }
 
-describe("公共接口", () => {
-  it("起手与先手抽牌分开，菜单由引擎给出，固定种子可重放", () => {
-    const start = createGame(42)
-    expect(start).toEqual(createGame(42))
-    expect(start.state.teams.player.hand).toHaveLength(5)
-    expect(start.state.teams.opponent.hand).toHaveLength(3)
-    expect(start.state.teams.player.ap).toBe(4)
-    expect(start.state.menu.opponent.every(item => !item.playable && item.reason === "wrongTurn")).toBe(true)
-    expect(chooseAIAction(start.state)).toBeNull()
+describe("开局", () => {
+  it("起手 5 张、4 点费用、场上三只怪", () => {
+    const { state } = createGame(7)
+    expect(state.player.hand).toHaveLength(5)
+    expect(state.player.ap).toBe(4)
+    expect(state.enemies).toHaveLength(3)
+    expect(state.round).toBe(1)
   })
-  it("扣费和充能只改新快照，旧版本、伪造目标和错误行动方会被拒绝", () => {
-    const s = fixture(d => give(d, ["A签"]))
-    const old = structuredClone(s)
-    const action = choice(s, "basic")
-    const next = applyAction(s, action).state
-    expect(s).toEqual(old)
-    expect(next.teams.player.units.甲.charge).toBe(1)
-    expect(next.teams.player.ap).toBe(3)
-    expect(applyAction(next, action)).toEqual({ state: next, events: [{ type: "rejected", action, reason: "stale" }] })
-    const bad = applyAction(s, { side: "player", revision: 0, type: "play", card: "A签", target: { side: "opponent", hero: "乙" } })
-    expect(bad.state).toBe(s)
-    expect(bad.events[0]).toMatchObject({ type: "rejected", reason: "invalidTarget" })
-    expect(applyAction(s, { ...action, side: "opponent" }).events[0]).toMatchObject({ reason: "wrongTurn" })
-  })
-  it("角色锁、费用、满充与包扎条件都出现在菜单", () => {
-    const s = fixture(d => { give(d, ["点火", "包扎", "落印", "点刺"]); d.teams.player.ap = 0 })
-    expect(s.menu.player.find(o => o.key === "点火")?.reason).toBe("wrongHero")
-    expect(s.menu.player.find(o => o.key === "ultimate")?.reason).toBe("notCharged")
-    expect(s.menu.player.find(o => o.key === "点刺")?.reason).toBe("noAP")
-    expect(s.menu.player.find(o => o.key === "落印")?.playable).toBe(true)
-    const h = fixture(d => give(d, ["包扎"]))
-    expect(h.menu.player.find(o => o.key === "包扎")?.reason).toBe("condition")
+
+  it("同一个种子得到同一副牌序", () => {
+    expect(createGame(42).state.player.deck).toEqual(createGame(42).state.player.deck)
   })
 })
 
-describe("配对、目标与回合", () => {
-  it("乙对带 B 的目标依次挂 A、C，只配对一次，原料供丙兑现", () => {
-    const s = fixture(d => {
-      give(d, ["点火", "兑现"])
-      d.teams.player.active = "乙"
-      d.teams.opponent.units.甲.mark = { kind: "B", expiresOnOwnTurn: 1 }
-    })
-    const fired = applyAction(s, choice(s, "点火"))
-    expect(fired.events.filter(e => e.type === "paired")).toEqual([{ type: "paired", target: { side: "opponent", hero: "甲" }, pair: "AB" }])
-    expect(fired.state.teams.opponent.units.甲).toMatchObject({ mark: { kind: "C" }, weak: [{ ownTurn: 1, left: 2 }] })
-    const sw = fired.state.menu.player.find(o => o.key === "switch")!.choices.find(c => c.action.type === "switch" && c.action.to === "丙")!
-    const next = applyAction(fired.state, sw.action).state
-    const paid = applyAction(next, choice(next, "兑现"))
-    expect(paid.events).toContainEqual(expect.objectContaining({ type: "damaged", actual: 4 }))
-    expect(paid.state.teams.opponent.units.甲.mark?.kind).toBe("C")
+describe("出牌", () => {
+  it("直拳：扣 1 费，造成 3 点伤害", () => {
+    const state = base()
+    state.player.hand = ["直拳"]
+    const { state: next } = applyAction(state, { type: "play", card: "直拳", target: 0 })
+    expect(next.player.ap).toBe(3)
+    expect(next.enemies[0].hp).toBe(11)
+    expect(next.player.hand).toHaveLength(0)
+    expect(next.player.discard).toEqual(["直拳"])
   })
-  it("AB 总扣减只花一次，同名刷新，替补标记按目标回合到期", () => {
-    const s = fixture(d => {
-      give(d, ["落印"])
-      d.teams.opponent.units.甲.mark = { kind: "A", expiresOnOwnTurn: 1 }
-      d.teams.opponent.units.甲.weak = [{ ownTurn: 1, left: 2 }]
-      d.teams.opponent.units.乙.mark = { kind: "C", expiresOnOwnTurn: 1 }
-    })
-    const refreshed = applyAction(s, choice(s, "落印"))
-    expect(refreshed.events).toContainEqual(expect.objectContaining({ type: "markChanged", why: "refresh" }))
-    let n = applyAction(refreshed.state, choice(refreshed.state, "end")).state
-    for (const amount of [0, 2]) {
-      const hit = applyAction(n, choice(n, "basic", "opponent"))
-      expect(hit.events).toContainEqual(expect.objectContaining({ type: "damaged", actual: amount }))
-      n = hit.state
-    }
-    n = applyAction(n, choice(n, "end", "opponent")).state
-    expect(n.teams.opponent.units.乙.mark).toBeNull()
-    expect(n.teams.opponent.units.甲.weak).toEqual([])
-    expect([n.round, n.teams.player.ap, n.teams.opponent.ap]).toEqual([2, 4, 0])
+
+  it("费用不足时拒绝，且不改动原状态", () => {
+    const state = base()
+    state.player.hand = ["重拳"]
+    state.player.ap = 2
+    const { state: next, events } = applyAction(state, { type: "play", card: "重拳", target: 0 })
+    expect(next).toBe(state)
+    expect(events[0]).toMatchObject({ type: "rejected", reason: "noAP" })
   })
-  it("BC 回复携带者，自己挂标的有效期跨过当前回合，回复受上限约束", () => {
-    const s = fixture(d => { give(d, ["B签", "C签"]); d.teams.player.units.甲.hp = 12 })
-    const own = (n: GameState, key: CardId) => n.menu.player.find(i => i.key === key)!.choices.find(
-      c => c.action.type === "play" && c.action.target?.side === "player")!.action
-    const marked = applyAction(s, own(s, "B签")).state
-    expect(marked.teams.player.units.甲.mark?.expiresOnOwnTurn).toBe(2)
-    const healed = applyAction(marked, own(marked, "C签"))
-    expect(healed.events).toContainEqual(expect.objectContaining({ type: "healed", via: "BC", actual: 1 }))
-    expect(healed.state.teams.player.units.甲).toMatchObject({ hp: 13, mark: null })
+
+  it("专属牌需要对应角色出战", () => {
+    const state = base()
+    state.player.hand = ["点火"]
+    const { events } = applyAction(state, { type: "play", card: "点火", target: 0 })
+    expect(events[0]).toMatchObject({ type: "rejected", reason: "wrongHero" })
   })
-  it("组合击倒后不会把后续挂标给替补，最后一次出牌弃置后判胜", () => {
-    const s = fixture(d => {
-      give(d, ["点火"]); d.teams.player.active = "乙"
-      d.teams.opponent.units.甲.hp = 2
-      d.teams.opponent.units.甲.mark = { kind: "C", expiresOnOwnTurn: 1 }
-    })
-    const first = applyAction(s, choice(s, "点火"))
-    expect(first.state.teams.opponent.active).toBe("乙")
-    expect(first.state.teams.opponent.units.乙.mark).toBeNull()
-    const terminal = fixture(d => {
-      give(d, ["点刺"]); d.teams.opponent.units.甲.hp = 1
-      d.teams.opponent.units.乙.hp = 0; d.teams.opponent.units.丙.hp = 0
-    })
-    const win = applyAction(terminal, choice(terminal, "点刺"))
-    expect(win.events.slice(-2).map(e => e.type)).toEqual(["discarded", "gameOver"])
-    expect(win.state.menu).toEqual({ player: [], opponent: [] })
-    expect(win.state.phase).toEqual({ kind: "finished", winner: "player" })
-  })
-  it("必杀清充能，换位保留替补充能", () => {
-    const s = fixture(d => { d.teams.player.units.甲.charge = 3; d.teams.player.units.乙.charge = 2 })
-    const cast = applyAction(s, choice(s, "ultimate")).state
-    expect([cast.teams.player.ap, cast.teams.player.units.甲.charge]).toEqual([1, 0])
-    const next = applyAction(cast, choice(cast, "switch")).state
-    expect(next.teams.player.active).toBe("乙")
-    expect(next.teams.player.units.乙.charge).toBe(2)
+
+  it("换人花 1 费并切换出战位", () => {
+    const state = base()
+    const { state: next } = applyAction(state, { type: "switch", to: "丙" })
+    expect(next.player.active).toBe("丙")
+    expect(next.player.ap).toBe(3)
   })
 })
 
-describe("牌堆与节奏", () => {
-  it("满手跳过抽牌保留牌顶，换手不会在本次洗回抽到自己", () => {
-    const s = fixture(d => {
-      d.teams.opponent.hand = DECK.slice(0, 6)
-      d.teams.opponent.deck = DECK.slice(6)
-      give(d, ["换手"]); d.teams.player.deck = []; d.teams.player.discard = DECK.filter(c => c !== "换手")
-    })
-    const r = applyAction(s, choice(s, "换手"))
-    expect(r.events.map(e => e.type)).toEqual(["acted", "shuffled", "drawn", "discarded"])
-    expect(r.state.teams.player.hand).not.toContain("换手")
-    const pass = applyAction(r.state, choice(r.state, "end"))
-    expect(pass.events.filter(e => e.type === "drawSkipped")).toHaveLength(2)
-    expect(pass.state.teams.opponent.deck).toEqual(s.teams.opponent.deck)
+describe("状态与组合", () => {
+  it("A + C 立即造成 4 点组合伤害并清空两个状态", () => {
+    const state = base()
+    state.player.active = "乙"
+    state.player.hand = ["点火"]
+    state.enemies[0].mark = "A"
+    state.enemies[0].markTurns = 2
+    const { state: next } = applyAction(state, { type: "play", card: "点火", target: 0 })
+    // 点火本体 2 点，A+C 组合再 4 点
+    expect(next.enemies[0].hp).toBe(8)
+    expect(next.enemies[0].mark).toBeNull()
   })
-  it.each([
-    { kind: "常规", distribution: [3, 3, 6], damage: 311, turns: 75 },
-    { kind: "速攻", distribution: [6, 6, 0], damage: 251, turns: 66 },
-  ])("复现设计文档的十二组 $kind 固定牌序", spec => {
-    const distribution = [0, 0, 0]
-    let damage = 0, turns = 0
-    for (let offset = 0; offset < DECK.length; offset++) {
-      const engine = createEngine((cards, seed, from) => ({
-        seed, cards: from === "setup" ? [...cards.slice(offset), ...cards.slice(0, offset)] : [...cards],
-      }))
-      let state = engine.createGame(1).state
-      while (state.phase.kind === "turn") {
-        if (state.round > 12 || state.revision > 240) throw new Error("对局未收束")
-        const side = state.phase.side
-        let action = side === "player" ? chooseTurnAction(state)! : chooseAIAction(state)!
-        if (side === "player" && (spec.kind === "速攻" || action.type === "end")) {
-          action = choice(state, state.teams.player.ap ? "basic" : "end")
-        }
-        const next = engine.applyAction(state, action)
-        for (const e of next.events) {
-          if (e.type === "turnStarted" && e.side === "opponent") turns++
-          if (e.type === "damaged" && e.source.side === "opponent" && e.target.side === "player") damage += e.actual
-        }
-        for (const team of Object.values(next.state.teams)) {
-          expect(new Set([...team.deck, ...team.hand, ...team.discard]).size).toBe(12)
-          expect(team.deck.length + team.hand.length + team.discard.length).toBe(12)
-        }
-        state = next.state
-      }
-      expect(state.round).toBeGreaterThanOrEqual(6)
-      expect(state.round).toBeLessThanOrEqual(8)
-      distribution[state.round - 6]++
-    }
-    expect({ distribution, damage, turns }).toEqual({ distribution: spec.distribution, damage: spec.damage, turns: spec.turns })
+
+  it("丙的兑现对带状态的敌人打 4，对空状态打 2", () => {
+    const marked = base()
+    marked.player.active = "丙"
+    marked.player.hand = ["兑现"]
+    marked.enemies[0].mark = "B"
+    marked.enemies[0].markTurns = 2
+    expect(applyAction(marked, { type: "play", card: "兑现", target: 0 }).state.enemies[0].hp).toBe(10)
+
+    const plain = base()
+    plain.player.active = "丙"
+    plain.player.hand = ["兑现"]
+    expect(applyAction(plain, { type: "play", card: "兑现", target: 0 }).state.enemies[0].hp).toBe(12)
+  })
+
+  it("A + B 给目标记上削弱", () => {
+    const state = base()
+    state.player.active = "乙"
+    state.player.hand = ["引线"]
+    state.enemies[0].mark = "A"
+    state.enemies[0].markTurns = 2
+    const { state: next } = applyAction(state, { type: "play", card: "引线", target: 0 })
+    expect(next.enemies[0].weak).toBe(3)
+  })
+})
+
+describe("回合流转", () => {
+  it("结束回合后三只怪依次行动，回合 +1 并补满费用", () => {
+    const state = base()
+    state.player.deck = ["快刺", "摸鱼", "直拳"]
+    const { state: next, events } = applyAction(state, { type: "end" })
+    expect(next.round).toBe(2)
+    expect(next.player.ap).toBe(4)
+    expect(next.player.hand).toHaveLength(2)
+    expect(events.filter(e => e.type === "enemyActed")).toHaveLength(3)
+  })
+
+  it("牌库抽空后不再洗回，只跳过抽牌", () => {
+    const state = base()
+    state.player.deck = []
+    state.player.discard = []
+    const { state: next, events } = applyAction(state, { type: "end" })
+    expect(next.player.hand).toHaveLength(0)
+    expect(events.some(e => e.type === "drawSkipped")).toBe(true)
+  })
+
+  it("伤害会打到我方出战角色，并记录事件", () => {
+    const state = base()
+    const { state: next, events } = applyAction(state, { type: "end" })
+    expect(next.player.units.甲.hp).toBeLessThan(13)
+    expect(events.some(e => e.type === "damaged" && e.target.side === "player")).toBe(true)
+  })
+})
+
+describe("胜负", () => {
+  it("打倒全部三只怪判胜", () => {
+    const state = base()
+    state.enemies.forEach(enemy => { enemy.hp = 1 })
+    state.player.hand = ["重拳"]
+    state.player.ap = 3
+    const first = applyAction(state, { type: "play", card: "重拳", target: 0 }).state
+    first.player.hand = ["重拳"]
+    first.player.ap = 3
+    const second = applyAction(first, { type: "play", card: "重拳", target: 1 }).state
+    second.player.hand = ["重拳"]
+    second.player.ap = 3
+    const third = applyAction(second, { type: "play", card: "重拳", target: 2 }).state
+    expect(third.phase).toEqual({ kind: "finished", winner: "player" })
+  })
+
+  it("我方三人全灭判负", () => {
+    const state = base()
+    state.player.units.甲.hp = 1
+    state.player.units.乙.hp = 0
+    state.player.units.丙.hp = 0
+    state.enemies[0].atk = 99
+    const { state: next } = applyAction(state, { type: "end" })
+    expect(next.phase).toEqual({ kind: "finished", winner: "enemy" })
   })
 })

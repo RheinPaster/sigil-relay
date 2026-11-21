@@ -1,9 +1,9 @@
-import type { BattleState, CardId, GameEvent, Side } from "./types"
+import type { GameEvent, GameState } from "./types"
 
-export type Shuffle = (cards: readonly CardId[], seed: number, from: "setup" | "discard") =>
-  { cards: CardId[]; seed: number }
+export const HAND_LIMIT = 8
 
-export const seededShuffle: Shuffle = (input, seed) => {
+// 线性同余洗牌：同一个 seed 必定得到同一副牌序，方便复现与验收。
+export function seededShuffle(input: readonly string[], seed: number): string[] {
   const cards = [...input]
   let rng = seed >>> 0
   for (let end = cards.length - 1; end > 0; end--) {
@@ -11,33 +11,23 @@ export const seededShuffle: Shuffle = (input, seed) => {
     const index = Math.floor((rng / 4294967296) * (end + 1))
     ;[cards[end], cards[index]] = [cards[index], cards[end]]
   }
-  return { cards, seed: rng }
+  return cards
 }
 
-export function loadDeck(state: BattleState, side: Side, cards: readonly CardId[],
-  from: "setup" | "discard", shuffle: Shuffle, events: GameEvent[]) {
-  const result = shuffle(cards, state.rng, from)
-  state.teams[side].deck = result.cards
-  state.rng = result.seed
-  events.push({ type: "shuffled", side, from, count: result.cards.length })
-}
-
-export function draw(state: BattleState, side: Side, count: number, shuffle: Shuffle, events: GameEvent[]) {
-  const team = state.teams[side]
+// 牌库不洗回：抽空就是抽空，这决定了「每张牌一局只能打一次」。
+export function draw(state: GameState, count: number, events: GameEvent[]) {
+  const player = state.player
   for (let i = 0; i < count; i++) {
-    if (team.hand.length >= 6) {
-      events.push({ type: "drawSkipped", side, why: "full" })
+    if (player.hand.length >= HAND_LIMIT) {
+      events.push({ type: "drawSkipped", why: "full" })
       continue
     }
-    if (!team.deck.length && team.discard.length) {
-      loadDeck(state, side, team.discard, "discard", shuffle, events)
-      team.discard = []
+    const card = player.deck.shift()
+    if (card === undefined) {
+      events.push({ type: "drawSkipped", why: "empty" })
+      continue
     }
-    const card = team.deck.shift()
-    if (card === undefined) events.push({ type: "drawSkipped", side, why: "empty" })
-    else {
-      team.hand.push(card)
-      events.push({ type: "drawn", side, card })
-    }
+    player.hand.push(card)
+    events.push({ type: "drawn", card })
   }
 }

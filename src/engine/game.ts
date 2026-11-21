@@ -1,92 +1,177 @@
 import { CARDS, DECK } from "../cards/catalog"
+import { createEnemies } from "../cards/enemies"
 import { HEROES, HERO_ORDER } from "../cards/roster"
-import { draw, loadDeck, seededShuffle } from "./deck"
-import type { Shuffle } from "./deck"
-import { clearTimers, draftOf, otherSide, resolveUnitEffect } from "./effects"
-import { makeMenus, validate } from "./menu"
-import type { Action, AP, BattleState, GameEvent, GameState, Hero, Result, Side, Team, Unit } from "./types"
+import { draw, seededShuffle } from "./deck"
+import { applyMark, combatantOf, dealDamage, healCombatant, playerRef, tickMarks } from "./effects"
+import type { Action, GameEvent, GameState, Hero, Reason, Result, TargetRef } from "./types"
 
-const sides = ["player", "opponent"] as const
+export const AP_PER_TURN = 4
+const START_HAND = 5
+const DRAW_PER_TURN = 2
 
-function newTeam(): Team {
-  const unit = (hero: Hero): Unit => ({ hp: HEROES[hero].maxHp, charge: 0, mark: null, weak: [] })
-  return { active: "甲", units: { 甲: unit("甲"), 乙: unit("乙"), 丙: unit("丙") },
-    turnsStarted: 0, basicCount: 0, ap: 0, deck: [], discard: [], hand: [] }
+function newUnit(hero: Hero) {
+  const maxHp = HEROES[hero].maxHp
+  return { hp: maxHp, maxHp, mark: null, markTurns: 0, weak: 0 }
 }
 
-function setAP(state: BattleState, side: Side, after: AP, events: GameEvent[]) {
-  const before = state.teams[side].ap
-  state.teams[side].ap = after
-  if (before !== after) events.push({ type: "apChanged", side, before, after })
+function setAP(state: GameState, after: number, events: GameEvent[]) {
+  const before = state.player.ap
+  state.player.ap = after
+  if (before !== after) events.push({ type: "apChanged", before, after })
 }
 
-function startTurn(state: BattleState, side: Side, shuffle: Shuffle, events: GameEvent[]) {
-  const team = state.teams[side]
-  state.phase = { kind: "turn", side }
-  team.turnsStarted++
-  team.basicCount = 0
-  events.push({ type: "turnStarted", side, round: state.round, ownTurn: team.turnsStarted })
-  setAP(state, side, 4, events)
-  draw(state, side, 2, shuffle, events)
-}
-
-// 可注入确定的洗牌结果，在同一套真实接口上复现设计文档的固定牌序。
-export function createEngine(shuffle: Shuffle = seededShuffle) {
-  function createGame(seed: number): Result {
-    const state: BattleState = { revision: 0, round: 1, rng: seed >>> 0,
-      phase: { kind: "turn", side: "player" }, heroes: HEROES, cards: CARDS,
-      teams: { player: newTeam(), opponent: newTeam() }, menu: { player: [], opponent: [] } }
-    const events: GameEvent[] = [{ type: "started", seed: state.rng }]
-    for (const side of sides) {
-      events.push({ type: "activeChanged", side, from: null, to: "甲", why: "setup" })
-      loadDeck(state, side, DECK, "setup", shuffle, events)
-      draw(state, side, 3, shuffle, events)
-    }
-    startTurn(state, "player", shuffle, events)
-    state.menu = makeMenus(state)
-    return { state, events }
+export function createGame(seed: number): Result {
+  const state: GameState = {
+    round: 1,
+    phase: { kind: "turn" },
+    player: {
+      active: "甲",
+      units: { 甲: newUnit("甲"), 乙: newUnit("乙"), 丙: newUnit("丙") },
+      ap: AP_PER_TURN,
+      hand: [],
+      deck: seededShuffle(DECK, seed),
+      discard: [],
+    },
+    enemies: createEnemies(),
   }
+  const events: GameEvent[] = [{ type: "turnStarted", round: 1 }]
+  draw(state, START_HAND, events)
+  return { state, events }
+}
 
-  function applyAction(previous: GameState, action: Action): Result {
-    const cost = validate(previous, action)
-    if (typeof cost !== "number") return { state: previous, events: [{ type: "rejected", action, reason: cost }] }
-    const state = draftOf(previous)
-    const events: GameEvent[] = [{ type: "acted", action, cost }]
-    const side = action.side
-    const team = state.teams[side]
-    setAP(state, side, (team.ap - cost) as AP, events)
+function targetOf(state: GameState, index: number | undefined): TargetRef {
+  const idx = index ?? -1
+  return { side: "enemy", id: state.enemies[idx].id }
+}
 
-    switch (action.type) {
-      case "end":
-        for (const hero of HERO_ORDER) clearTimers(state, { side, hero }, "expiry", events)
-        setAP(state, side, 0, events)
-        events.push({ type: "turnEnded", side, round: state.round })
-        if (side === "opponent") state.round++
-        startTurn(state, otherSide(side), shuffle, events)
-        break
-      case "switch":
-        events.push({ type: "activeChanged", side, from: team.active, to: action.to, why: "switch" })
-        team.active = action.to
-        break
-      case "play": {
-        team.hand.splice(team.hand.indexOf(action.card), 1)
-        const effect = state.cards[action.card].effect
-        if (effect.verb === "draw") draw(state, side, effect.amount, shuffle, events)
-        else resolveUnitEffect(state, action, events)
-        team.discard.push(action.card)
-        events.push({ type: "discarded", side, card: action.card })
-        break
+function playCard(state: GameState, action: Extract<Action, { type: "play" }>, events: GameEvent[]) {
+  const card = CARDS[action.card]
+  const player = state.player
+  player.hand.splice(player.hand.indexOf(action.card), 1)
+  setAP(state, player.ap - card.cost, events)
+  events.push({ type: "played", card: card.id, name: card.name })
+
+  const effect = card.effect
+  if (effect.verb === "draw") {
+    draw(state, effect.amount, events)
+  } else if (effect.verb === "ap") {
+    setAP(state, player.ap + effect.amount, events)
+  } else if (effect.verb === "heal") {
+    healCombatant(state, playerRef(state), effect.amount, events)
+  } else {
+    const target = targetOf(state, action.target)
+    if (effect.verb === "mark") {
+      for (const mark of effect.marks) {
+        if (combatantOf(state, target).hp <= 0) break
+        applyMark(state, target, mark, events)
       }
-      default:
-        if (action.type === "basic") team.basicCount++
-        resolveUnitEffect(state, action, events)
+    } else {
+      const marked = state.enemies[action.target ?? -1].mark !== null
+      const amount = effect.ifMarked !== undefined && marked ? effect.ifMarked : effect.amount
+      dealDamage(state, playerRef(state), target, amount, events)
+      for (const mark of effect.marks ?? []) {
+        if (combatantOf(state, target).hp <= 0) break
+        applyMark(state, target, mark, events)
+      }
     }
-    state.revision++
-    if (state.phase.kind === "finished") events.push({ type: "gameOver", winner: state.phase.winner })
-    state.menu = makeMenus(state)
-    return { state, events }
   }
-  return { createGame, applyAction }
+  player.discard.push(card.id)
 }
 
-export const { createGame, applyAction } = createEngine()
+function enemyTurn(state: GameState, events: GameEvent[]) {
+  for (const enemy of state.enemies) {
+    if (enemy.hp <= 0) continue
+    const intent = enemy.intents[enemy.cursor % enemy.intents.length]
+    enemy.cursor += 1
+    const self: TargetRef = { side: "enemy", id: enemy.id }
+
+    if (intent.kind === "attack") {
+      const value = enemy.atk + intent.value
+      events.push({ type: "enemyActed", name: enemy.name, text: `攻击，造成 ${value} 点伤害` })
+      dealDamage(state, self, playerRef(state), value, events)
+    } else if (intent.kind === "mark") {
+      events.push({ type: "enemyActed", name: enemy.name, text: `施加状态 ${intent.mark}` })
+      applyMark(state, playerRef(state), intent.mark, events)
+    } else if (intent.kind === "heal") {
+      const allies = state.enemies.filter(e => e.hp > 0)
+      const target = allies.reduce((a, b) => (a.hp <= b.hp ? a : b))
+      events.push({ type: "enemyActed", name: enemy.name, text: `为 ${target.name} 回复 ${intent.value} 点` })
+      healCombatant(state, { side: "enemy", id: target.id }, intent.value, events)
+    } else {
+      enemy.atk += intent.value
+      events.push({ type: "enemyActed", name: enemy.name, text: `攻击力 +${intent.value}` })
+    }
+    if (state.phase.kind === "finished") return
+  }
+}
+
+function endTurn(state: GameState, events: GameEvent[]) {
+  tickMarks(state, "player", events)
+  setAP(state, 0, events)
+  enemyTurn(state, events)
+  if (state.phase.kind === "finished") return
+  tickMarks(state, "enemy", events)
+  state.round += 1
+  setAP(state, AP_PER_TURN, events)
+  draw(state, DRAW_PER_TURN, events)
+  events.push({ type: "turnStarted", round: state.round })
+}
+
+function validate(state: GameState, action: Action): Reason | null {
+  if (state.phase.kind === "finished") return "finished"
+  if (action.type === "end") return null
+
+  if (action.type === "switch") {
+    if (action.to === state.player.active) return "invalidTarget"
+    if (state.player.units[action.to].hp <= 0) return "invalidTarget"
+    if (state.player.ap < 1) return "noAP"
+    return null
+  }
+
+  const card = CARDS[action.card]
+  if (!card || !state.player.hand.includes(action.card)) return "notInHand"
+  if (state.player.ap < card.cost) return "noAP"
+  if (card.owner && card.owner !== state.player.active) return "wrongHero"
+  if (card.aim === "enemy") {
+    if (action.target === undefined) return "noTarget"
+    const enemy = state.enemies[action.target]
+    if (!enemy || enemy.hp <= 0) return "invalidTarget"
+  }
+  return null
+}
+
+export function applyAction(previous: GameState, action: Action): Result {
+  const reason = validate(previous, action)
+  if (reason) return { state: previous, events: [{ type: "rejected", reason }] }
+
+  const state = structuredClone(previous)
+  const events: GameEvent[] = []
+
+  if (action.type === "switch") {
+    state.player.active = action.to
+    setAP(state, state.player.ap - 1, events)
+    events.push({ type: "switched", to: action.to })
+  } else if (action.type === "play") {
+    playCard(state, action, events)
+  } else {
+    endTurn(state, events)
+  }
+
+  if (state.phase.kind === "finished") events.push({ type: "gameOver", winner: state.phase.winner })
+  return { state, events }
+}
+
+// 界面用：把当前能打的手牌和不可打的原因算好，UI 不重复判断规则。
+export function handStatus(state: GameState): { card: string; playable: boolean; reason: Reason | null }[] {
+  return state.player.hand.map(card => {
+    const card0 = CARDS[card]
+    if (state.phase.kind === "finished") return { card, playable: false, reason: "finished" as Reason }
+    if (state.player.ap < card0.cost) return { card, playable: false, reason: "noAP" as Reason }
+    if (card0.owner && card0.owner !== state.player.active) {
+      return { card, playable: false, reason: "wrongHero" as Reason }
+    }
+    return { card, playable: true, reason: null }
+  })
+}
+
+export { HERO_ORDER }

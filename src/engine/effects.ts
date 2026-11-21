@@ -1,141 +1,127 @@
-import { HERO_ORDER } from "../cards/roster"
-import type { Action, BattleState, Charge, GameEvent, GameState, Mark, MoveId, Pair, Side, Team, UnitRef } from "./types"
+import type { Combatant, GameEvent, GameState, Mark, Pair, TargetRef } from "./types"
 
-export const otherSide = (side: Side): Side => side === "player" ? "opponent" : "player"
+export const PAIR_EFFECT = { AB: "削弱", AC: "直伤", BC: "恢复" } as const
+const PAIR_DAMAGE = 4
+const PAIR_HEAL = 4
+const PAIR_WEAKEN = 3
 
-export function activeRef(state: GameState, side: Side): UnitRef {
-  const hero = state.teams[side].active
-  if (!hero) throw new Error("此队已全灭")
-  return { side, hero }
+export function combatantOf(state: GameState, ref: TargetRef): Combatant {
+  if (ref.side === "player") return state.player.units[ref.hero]
+  const enemy = state.enemies.find(e => e.id === ref.id)
+  if (!enemy) throw new Error("敌人不存在：" + ref.id)
+  return enemy
 }
 
-export function draftOf(state: GameState): BattleState {
-  // 只复制会被结算修改的队伍，静态配置共享，菜单在行动完成后重建。
-  return { ...state, teams: structuredClone(state.teams) as Record<Side, Team>, menu: { player: [], opponent: [] } }
+export function playerRef(state: GameState): TargetRef {
+  return { side: "player", hero: state.player.active }
 }
 
-function clearMark(state: BattleState, ref: UnitRef, why: "pair" | "expiry" | "ko", events: GameEvent[]) {
-  const unit = state.teams[ref.side].units[ref.hero]
-  if (!unit.mark) return
-  events.push({ type: "markChanged", unit: ref, before: unit.mark, after: null, why })
-  unit.mark = null
+export function enemyRef(state: GameState, index: number): TargetRef {
+  return { side: "enemy", id: state.enemies[index].id }
 }
 
-export function clearTimers(state: BattleState, ref: UnitRef, why: "expiry" | "ko", events: GameEvent[]) {
-  const team = state.teams[ref.side]
-  const unit = team.units[ref.hero]
-  if (why === "ko" || (unit.mark && unit.mark.expiresOnOwnTurn <= team.turnsStarted)) {
-    clearMark(state, ref, why, events)
-  }
-  unit.weak = unit.weak.filter(budget => {
-    if (why !== "ko" && budget.ownTurn > team.turnsStarted) return true
-    events.push({ type: "weakChanged", unit: ref, ownTurn: budget.ownTurn, left: null })
-    return false
-  })
+export function aliveEnemies(state: GameState) {
+  return state.enemies.filter(e => e.hp > 0)
 }
 
-function replaceDefeated(state: BattleState, target: UnitRef, events: GameEvent[]) {
-  const team = state.teams[target.side]
-  clearTimers(state, target, "ko", events)
-  events.push({ type: "defeated", unit: target })
-  const index = HERO_ORDER.indexOf(target.hero)
-  const order = [...HERO_ORDER.slice(index + 1), ...HERO_ORDER.slice(0, index)]
-  const next = order.find(hero => team.units[hero].hp > 0) ?? null
-  team.active = next
-  events.push({ type: "activeChanged", side: target.side, from: target.hero, to: next, why: "ko" })
-  if (!next) state.phase = { kind: "finished", winner: otherSide(target.side) }
-}
-
-function hit(state: BattleState, source: UnitRef, target: UnitRef, base: number,
-  via: MoveId | "card" | "AC", events: GameEvent[]) {
-  const team = state.teams[source.side]
-  const victim = state.teams[target.side].units[target.hero]
-  const budget = team.units[source.hero].weak.find(b => b.ownTurn === team.turnsStarted)
-  let amount = base
-  if (via !== "AC" && budget && budget.left > 0) {
-    const reduction = Math.min(amount, budget.left)
-    budget.left = (budget.left - reduction) as typeof budget.left
-    amount -= reduction
-    events.push({ type: "weakChanged", unit: source, ownTurn: budget.ownTurn, left: budget.left })
-  }
-  const actual = Math.min(victim.hp, amount)
-  victim.hp -= actual
-  events.push({ type: "damaged", source, target, via, base, actual, hpAfter: victim.hp })
-  if (!victim.hp) replaceDefeated(state, target, events)
-}
-
-function heal(state: BattleState, source: UnitRef, target: UnitRef, base: number, via: "card" | "BC", events: GameEvent[]) {
-  const unit = state.teams[target.side].units[target.hero]
-  const actual = Math.min(base, state.heroes[target.hero].maxHp - unit.hp)
-  unit.hp += actual
-  events.push({ type: "healed", source, target, via, base, actual, hpAfter: unit.hp })
-}
-
-function charge(state: BattleState, ref: UnitRef, value: number, events: GameEvent[]) {
-  const unit = state.teams[ref.side].units[ref.hero]
-  const after = Math.min(3, value) as Charge
-  if (unit.charge !== after) events.push({ type: "chargeChanged", unit: ref, before: unit.charge, after })
-  unit.charge = after
-}
-
-function applyMark(state: BattleState, source: UnitRef, target: UnitRef, mark: Mark, events: GameEvent[]) {
-  const team = state.teams[target.side]
-  const unit = team.units[target.hero]
-  const ownTurn = team.turnsStarted + 1
-  const before = unit.mark
-  if (!before || before.kind === mark) {
-    unit.mark = { kind: mark, expiresOnOwnTurn: ownTurn }
-    events.push({ type: "markChanged", unit: target, before, after: unit.mark, why: before ? "refresh" : "apply" })
+function checkDefeat(state: GameState, ref: TargetRef, events: GameEvent[]) {
+  if (ref.side === "player") {
+    const alive = (["甲", "乙", "丙"] as const).filter(hero => state.player.units[hero].hp > 0)
+    if (alive.length === 0) {
+      state.phase = { kind: "finished", winner: "enemy" }
+      return
+    }
+    // 倒下后按 甲→乙→丙 的顺序找下一个存活者补位。
+    if (state.player.units[state.player.active].hp <= 0) {
+      const order = ["甲", "乙", "丙"] as const
+      const from = order.indexOf(state.player.active)
+      for (let step = 1; step <= order.length; step++) {
+        const next = order[(from + step) % order.length]
+        if (state.player.units[next].hp > 0) {
+          state.player.active = next
+          events.push({ type: "activeChanged", to: next })
+          break
+        }
+      }
+    }
     return
   }
-  const pair = [before.kind, mark].sort().join("") as Pair
-  clearMark(state, target, "pair", events)
-  events.push({ type: "paired", target, pair })
-  if (pair === "AC") hit(state, source, target, 3, "AC", events)
-  if (pair === "BC") heal(state, source, target, 3, "BC", events)
-  if (pair === "AB" && !unit.weak.some(budget => budget.ownTurn === ownTurn)) {
-    unit.weak.push({ ownTurn, left: 2 })
-    events.push({ type: "weakChanged", unit: target, ownTurn, left: 2 })
-  }
+  if (aliveEnemies(state).length === 0) state.phase = { kind: "finished", winner: "player" }
 }
 
-function markSequence(state: BattleState, source: UnitRef, target: UnitRef, marks: readonly Mark[], events: GameEvent[]) {
-  for (const mark of marks) {
-    // 同一动作一直绑定原目标，倒下后不把后续标记打在替补上。
-    if (state.teams[target.side].units[target.hero].hp === 0) break
-    applyMark(state, source, target, mark, events)
-  }
-}
-
-// 单位数值结算的共享入口。抽牌、换位、交接由 game.ts 编排。
-export function resolveUnitEffect(state: BattleState, action: Action, events: GameEvent[]) {
-  const source = activeRef(state, action.side)
-  const actor = state.teams[source.side].units[source.hero]
-  if (action.type === "play") {
-    const effect = state.cards[action.card].effect
-    const target = action.target
-    if (effect.verb === "draw" || !target) return
-    const unit = state.teams[target.side].units[target.hero]
-    switch (effect.verb) {
-      case "mark": return markSequence(state, source, target, effect.marks, events)
-      case "damage": {
-        const amount = "ifMarked" in effect && unit.mark ? effect.ifMarked : effect.amount
-        return hit(state, source, target, amount, "card", events)
-      }
-      case "heal": return heal(state, source, target, effect.amount, "card", events)
-      case "charge": return charge(state, target, unit.charge + effect.amount, events)
+export function dealDamage(state: GameState, source: TargetRef | null, target: TargetRef,
+  amount: number, events: GameEvent[]) {
+  let value = amount
+  if (source) {
+    const attacker = combatantOf(state, source)
+    if (attacker.weak > 0) {
+      const cut = Math.min(value, attacker.weak)
+      attacker.weak -= cut
+      value -= cut
+      events.push({ type: "weakened", target: source, value: attacker.weak })
     }
   }
-  if (action.type === "switch" || action.type === "end") return
-  const target = activeRef(state, otherSide(action.side))
-  const move = state.heroes[source.hero].moves[action.type]
-  charge(state, source, action.type === "ultimate" ? 0 : actor.charge + 1, events)
-  hit(state, source, target, move.damage, action.type, events)
-  markSequence(state, source, target, move.marks, events)
+  const victim = combatantOf(state, target)
+  const actual = Math.min(victim.hp, value)
+  victim.hp -= actual
+  events.push({ type: "damaged", target, value: actual })
+  if (victim.hp <= 0) {
+    events.push({ type: "defeated", target })
+    checkDefeat(state, target, events)
+  }
 }
 
-export function forecast(state: GameState, action: Action): GameEvent[] {
-  const events: GameEvent[] = []
-  resolveUnitEffect(draftOf(state), action, events)
-  return events
+export function healCombatant(state: GameState, target: TargetRef, amount: number, events: GameEvent[]) {
+  const unit = combatantOf(state, target)
+  const actual = Math.min(amount, unit.maxHp - unit.hp)
+  if (actual <= 0) return
+  unit.hp += actual
+  events.push({ type: "healed", target, value: actual })
+}
+
+export function applyMark(state: GameState, target: TargetRef, mark: Mark, events: GameEvent[]) {
+  const unit = combatantOf(state, target)
+
+  if (unit.mark && unit.mark !== mark) {
+    const pair = [unit.mark, mark].sort().join("") as Pair
+    unit.mark = null
+    unit.markTurns = 0
+    events.push({ type: "markChanged", target, mark: null, why: "pair" })
+    events.push({ type: "paired", target, pair })
+    if (pair === "AB") {
+      unit.weak = PAIR_WEAKEN
+      events.push({ type: "weakened", target, value: unit.weak })
+    }
+    if (pair === "AC") dealDamage(state, null, target, PAIR_DAMAGE, events)
+    if (pair === "BC") healCombatant(state, target, PAIR_HEAL, events)
+    return
+  }
+
+  unit.mark = mark
+  unit.markTurns = 2
+  events.push({ type: "markChanged", target, mark, why: "apply" })
+}
+
+// 标记只在「持有方自己的回合结束」时计时，所以挂上后能跨过一次对方的回合。
+export function tickMarks(state: GameState, side: "player" | "enemy", events: GameEvent[]) {
+  if (side === "player") {
+    for (const hero of ["甲", "乙", "丙"] as const) {
+      const unit = state.player.units[hero]
+      if (!unit.mark) continue
+      unit.markTurns -= 1
+      if (unit.markTurns <= 0) {
+        unit.mark = null
+        events.push({ type: "markChanged", target: { side: "player", hero }, mark: null, why: "expire" })
+      }
+    }
+    return
+  }
+  for (const enemy of state.enemies) {
+    if (!enemy.mark) continue
+    enemy.markTurns -= 1
+    if (enemy.markTurns <= 0) {
+      enemy.mark = null
+      events.push({ type: "markChanged", target: { side: "enemy", id: enemy.id }, mark: null, why: "expire" })
+    }
+  }
 }

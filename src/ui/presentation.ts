@@ -1,66 +1,70 @@
-import type { Card, GameEvent, Reason, Side, Snap, UnitRef } from "../engine/types"
+import type { Card, GameEvent, GameState, Reason, TargetRef } from "../engine/types"
 
-export const names = { basic: "普通攻击", skill: "技能", ultimate: "必杀", switch: "换位", end: "结束回合" } as const
-export const sideName = (side: Side) => side === "player" ? "我方" : "对手"
-const unitName = (u: UnitRef) => sideName(u.side) + u.hero
 export const pairNames = { AB: "削弱", AC: "直伤", BC: "恢复" } as const
 
-export function reasonText(why: Reason | null, card?: Snap<Card>) {
+export function reasonText(why: Reason | null): string {
   switch (why) {
     case "finished": return "对战已结束"
-    case "stale": return "局面已更新"
-    case "wrongTurn": return "对手行动中"
     case "noAP": return "费用不足"
-    case "notCharged": return "需要满充能"
-    case "wrongHero": return card?.owner ? "需要" + card.owner + "出战" : "角色未出战"
+    case "wrongHero": return "需要该角色出战"
     case "notInHand": return "手中无此牌"
-    case "invalidTarget": return "没有可选目标"
-    case "condition": return card?.effect.verb === "heal" ? "需缺血 ≥" + card.effect.minMissingHp : "条件未满足"
+    case "invalidTarget": return "目标无效"
+    case "noTarget": return "需要选择目标"
     default: return ""
   }
 }
 
-export function cardText(card: Snap<Card>): string {
+export function cardText(card: Card): string {
   const effect = card.effect
   switch (effect.verb) {
-    case "mark": return (card.aim === "eitherActive" ? "任一出战单位" : "敌方出战单位") + "挂 " + effect.marks.join(" → ")
-    case "damage": return "造成 " + effect.amount + " 点伤害" + ("ifMarked" in effect ? "，有标记时为 " + effect.ifMarked + " 点" : "")
-    case "heal": return (effect.minMissingHp ? "缺血 ≥" + effect.minMissingHp + " 时" : "己方出战单位") + "回复 " + effect.amount + " 点"
-    case "draw": return "从牌库抽 " + effect.amount + " 张牌"
-    case "charge": return "己方出战单位充能 +" + effect.amount
+    case "damage": {
+      const base = "造成 " + effect.amount + " 点伤害"
+      const cond = effect.ifMarked !== undefined ? "，目标带状态时改为 " + effect.ifMarked + " 点" : ""
+      const marks = effect.marks?.length ? "，并挂 " + effect.marks.join(" → ") : ""
+      return base + cond + marks
+    }
+    case "mark": return "给目标挂 " + effect.marks.join(" → ")
+    case "heal": return "回复 " + effect.amount + " 点生命"
+    case "draw": return "抽 " + effect.amount + " 张牌"
+    case "ap": return "本回合 +" + effect.amount + " 费"
+  }
+}
+
+function nameOf(state: GameState, ref: TargetRef): string {
+  if (ref.side === "player") return "我方 " + ref.hero
+  const enemy = state.enemies.find(e => e.id === ref.id)
+  return enemy ? enemy.name : "敌人"
+}
+
+export function eventText(event: GameEvent, state: GameState): string | null {
+  switch (event.type) {
+    case "turnStarted": return "第 " + event.round + " 回合开始"
+    case "played": return "打出「" + event.name + "」"
+    case "damaged": return nameOf(state, event.target) + " 受到 " + event.value + " 点伤害"
+    case "healed": return nameOf(state, event.target) + " 回复 " + event.value + " 点生命"
+    case "markChanged": return event.mark ? nameOf(state, event.target) + " 获得状态 " + event.mark : null
+    case "paired": return nameOf(state, event.target) + " 触发 " + event.pair.split("").join(" + ") + " · " + pairNames[event.pair]
+    case "weakened": return event.value > 0 ? nameOf(state, event.target) + " 输出 −" + event.value : null
+    case "defeated": return nameOf(state, event.target) + " 倒下"
+    case "activeChanged": return "换上 " + event.to
+    case "switched": return event.to + " 出战"
+    case "enemyActed": return event.name + "：" + event.text
+    case "drawSkipped": return event.why === "full" ? "手牌已满，跳过抽牌" : "牌库已空"
+    case "rejected": return reasonText(event.reason)
+    case "gameOver": return event.winner === "player" ? "我方胜利" : "我方全灭"
+    default: return null
   }
 }
 
 export type LogLine = { round: number; text: string; tone: "plain" | "combo" | "turn" }
 
-export function eventText(event: GameEvent): string | null {
-  switch (event.type) {
-    case "turnStarted": return sideName(event.side) + "回合开始"
-    case "acted": {
-      const action = event.action
-      if (action.type === "end" || action.type === "switch") return null
-      return sideName(action.side) + "使用「" + (action.type === "play" ? action.card : names[action.type]) + "」"
-    }
-    case "activeChanged": return event.to && event.why !== "setup" ? sideName(event.side) + event.to + (event.why === "ko" ? "自动补位" : "换入出战") : null
-    case "damaged": return unitName(event.target) + "受到 " + event.actual + " 点伤害"
-    case "healed": return unitName(event.target) + "回复 " + event.actual + " 点生命"
-    case "markChanged": return event.after ? unitName(event.unit) + (event.why === "refresh" ? "刷新 " : "获得 ") + event.after.kind : null
-    case "weakChanged": return event.left === 2 ? unitName(event.unit) + "下回合输出 −2" : null
-    case "paired": return unitName(event.target) + "触发 " + event.pair.split("").join(" + ") + " · " + pairNames[event.pair]
-    case "defeated": return unitName(event.unit) + "倒下"
-    case "shuffled": return event.from === "discard" ? sideName(event.side) + "将弃牌洗回牌库" : null
-    case "rejected": return reasonText(event.reason)
-    case "gameOver": return sideName(event.winner) + "获胜"
-    default: return null
-  }
-}
-
-export function logBatch(events: readonly GameEvent[], round: number): LogLine[] {
+export function logBatch(events: readonly GameEvent[], state: GameState, round: number): LogLine[] {
   const lines: LogLine[] = []
+  let current = round
   for (const event of events) {
-    if (event.type === "turnStarted") round = event.round
-    const text = eventText(event)
-    if (text) lines.push({ round, text, tone: event.type === "paired" ? "combo" : event.type === "turnStarted" ? "turn" : "plain" })
+    if (event.type === "turnStarted") current = event.round
+    const text = eventText(event, state)
+    if (text) lines.push({ round: current, text, tone: event.type === "paired" ? "combo" : event.type === "turnStarted" ? "turn" : "plain" })
   }
   return lines
 }

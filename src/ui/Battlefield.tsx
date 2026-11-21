@@ -1,50 +1,81 @@
 import { pieces } from "../assets/visuals"
-import type { GameState, Hero, Side } from "../engine/types"
+import { HEROES, HERO_ORDER } from "../cards/roster"
+import type { Enemy, GameState, Hero } from "../engine/types"
 
-function ChargePips({ value }: { value: number }) {
-  return <span className="charge-pips" aria-label={"充能 " + value + " / 3"}>
-    {[1, 2, 3].map(i => <i key={i} className={i <= value ? "lit" : ""} />)}
+const FOE_EMOJI: Record<string, string> = { quan: "👊", nian: "🫧", yao: "💊" }
+
+function intentText(enemy: Enemy): string {
+  const intent = enemy.intents[enemy.cursor % enemy.intents.length]
+  if (intent.kind === "attack") return "攻击 " + (enemy.atk + intent.value)
+  if (intent.kind === "mark") return "施加 " + intent.mark
+  if (intent.kind === "heal") return "治疗 " + intent.value
+  return "强化 +" + intent.value
+}
+
+function Marks({ mark, weak }: { mark: string | null; weak: number }) {
+  if (!mark && weak <= 0) return null
+  return <span className="marks-inline">
+    {mark && <span className={"mark-chip mark-" + mark}>{mark}</span>}
+    {weak > 0 && <span className="weak-chip">削弱</span>}
   </span>
 }
 
-function Squad({ state, side }: { state: GameState; side: Side }) {
-  const team = state.teams[side]
-  const hero = team.active
-  const own = side === "player"
-  const unit = hero ? team.units[hero] : null
-  const heroes = Object.keys(state.heroes) as Hero[]
-  return <section className={"squad " + (own ? "mine" : "rival")} aria-label={own ? "我方小队" : "对手小队"}>
-    <div className="squad-label"><span className="side-dot" />{own ? "我方小队" : "对手小队"}
-      {!own && <small className="enemy-resources">手牌 {team.hand.length} · {team.ap} 费</small>}
+function PlayerSquad({ state }: { state: GameState }) {
+  const player = state.player
+  const hero = player.active
+  const unit = player.units[hero]
+  return <section className="squad mine" aria-label="我方小队">
+    <div className="squad-label"><span className="side-dot" />我方小队</div>
+    <div className="piece-stage">
+      <div className="stage-rings" />
+      <img className="piece-art" src={pieces[hero].art} alt="" />
+      <div className="unit-marks"><Marks mark={unit.mark} weak={unit.weak} /></div>
     </div>
-    {hero && unit ? <>
-      <div className="piece-stage">
-        <div className="stage-rings" />
-        <img key={hero} className="piece-art" src={pieces[hero].art} alt="" />
-        <div className="unit-marks">
-          {unit.mark && <span className={"mark-chip mark-" + unit.mark.kind} title="原料标记">{unit.mark.kind}</span>}
-          {unit.weak.some(b => b.left > 0) && <span className="weak-chip">削弱</span>}
+    <div className="unit-detail">
+      <div className="unit-heading"><strong>{hero}<span> · </span>{HEROES[hero].role}</strong><small>出战</small></div>
+      <div className="unit-meters">
+        <div className="hp-line">
+          <span className="hp-track"><i style={{ width: (unit.hp / unit.maxHp) * 100 + "%" }} /></span>
+          <span className="hp-number" aria-label="当前生命">{unit.hp}<span> / {unit.maxHp}</span></span>
         </div>
       </div>
-      <div className="unit-detail">
-        <div className="unit-heading"><strong>{hero}<span> · </span>{pieces[hero].role}</strong><small>出战</small></div>
-        <div className="unit-meters">
-          <div className="hp-line"><span className="hp-track"><i style={{ width: unit.hp / state.heroes[hero].maxHp * 100 + "%" }} /></span>
-            <span className="hp-number" aria-label="当前生命">{unit.hp}<span> / {state.heroes[hero].maxHp}</span></span>
-          </div>
-          <ChargePips value={unit.charge} />
-        </div>
-      </div>
-    </> : <div className="empty-piece">小队全灭</div>}
+    </div>
     <div className="reserves" aria-label="替补队列">
-      {heroes.filter(h => h !== hero).map(h => <div className={"reserve" + (team.units[h].hp === 0 ? " down" : "")} key={h}
-        title={h + " · " + pieces[h].role + "，充能 " + team.units[h].charge}>
-        <img src={pieces[h].art} alt="" /><span><b>{h} · {pieces[h].role}</b>
-          <small>{team.units[h].hp === 0 ? "已倒下" : team.units[h].hp + " / " + state.heroes[h].maxHp}
-            {team.units[h].hp > 0 && team.units[h].charge > 0 && <em aria-label={"充能 " + team.units[h].charge}>ϟ{team.units[h].charge}</em>}
-          </small></span>
-        {team.units[h].mark && <i className={"reserve-mark mark-" + team.units[h].mark.kind}>{team.units[h].mark.kind}</i>}
-      </div>)}
+      {HERO_ORDER.filter(h => h !== hero).map((h: Hero) => {
+        const other = player.units[h]
+        return <div className={"reserve" + (other.hp === 0 ? " down" : "")} key={h}
+          title={h + " · " + HEROES[h].role}>
+          <img src={pieces[h].art} alt="" /><span><b>{h} · {HEROES[h].role}</b>
+            <small>{other.hp === 0 ? "已倒下" : other.hp + " / " + other.maxHp}</small></span>
+          {other.mark && <i className={"reserve-mark mark-" + other.mark}>{other.mark}</i>}
+        </div>
+      })}
+    </div>
+  </section>
+}
+
+function Foes({ state }: { state: GameState }) {
+  return <section className="squad rival" aria-label="敌方">
+    <div className="squad-label"><span className="side-dot" />敌方场上的怪</div>
+    <div className="foe-list">
+      {state.enemies.map((enemy, index) => {
+        const down = enemy.hp <= 0
+        return <div className={"foe" + (down ? " down" : "")} key={enemy.id}>
+          <div className="foe-head">
+            <span className="foe-emoji" aria-hidden="true">{FOE_EMOJI[enemy.id] ?? "◆"}</span>
+            <div>
+              <b className="foe-name">{enemy.name}</b>
+              <small className="foe-index">#{index + 1}{down ? " · 已倒下" : ""}</small>
+            </div>
+            <Marks mark={enemy.mark} weak={enemy.weak} />
+          </div>
+          <div className="hp-line">
+            <span className="hp-track"><i style={{ width: (enemy.hp / enemy.maxHp) * 100 + "%" }} /></span>
+            <span className="hp-number">{enemy.hp}<span> / {enemy.maxHp}</span></span>
+          </div>
+          {!down && <div className="intent">下回合：{intentText(enemy)}</div>}
+        </div>
+      })}
     </div>
   </section>
 }
@@ -53,9 +84,9 @@ export function Battlefield({ state, latest, openLog }: { state: GameState; late
   return <div className="arena">
     <div className="arena-surface">
       <div className="arena-cross" aria-hidden="true">×</div>
-      <Squad state={state} side="player" />
+      <PlayerSquad state={state} />
       <div className="versus" aria-hidden="true"><span>VS</span></div>
-      <Squad state={state} side="opponent" />
+      <Foes state={state} />
     </div>
     <div className="arena-foot"><span className="feed-icon" aria-hidden="true">≋</span>
       <span className="latest-event" aria-live="polite">{latest}</span>

@@ -272,3 +272,28 @@ dialog::backdrop { background: #081619aa; backdrop-filter: blur(3px); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ── 敌方三只怪同屏 ── */
+.marks-inline { display: inline-flex; gap: 4px; align-items: center; margin-left: auto; }
+.foe-list { display: flex; flex-direction: column; gap: 8px; }
+.foe {
+  background: rgba(255, 255, 255, .035);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  transition: border-color .18s ease;
+}
+.foe:hover { border-color: rgba(235, 193, 135, .5); }
+.foe.down { opacity: .34; filter: grayscale(1); }
+.foe-head { display: flex; align-items: center; gap: 9px; margin-bottom: 7px; }
+.foe-emoji { font-size: 22px; line-height: 1; }
+.foe-name { display: block; font-size: 13px; letter-spacing: .04em; }
+.foe-index { font-size: 10px; color: var(--muted); }
+.intent {
+  margin-top: 7px;
+  font-size: 11px;
+  color: var(--gold);
+  letter-spacing: .02em;
+  border-left: 2px solid rgba(235, 193, 135, .55);
+  padding-left: 7px;
+}

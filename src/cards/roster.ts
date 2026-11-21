@@ -2,17 +2,8 @@ import type { Hero, HeroSpec } from "../engine/types"
 
 export const HERO_ORDER: readonly Hero[] = ["甲", "乙", "丙"]
 
-export const HEROES = {
-  甲: { maxHp: 13, moves: {
-    basic: { damage: 2, marks: [] }, skill: { damage: 3, marks: ["A"] },
-    ultimate: { damage: 3, marks: ["A", "B"] },
-  } },
-  乙: { maxHp: 9, moves: {
-    basic: { damage: 2, marks: [] }, skill: { damage: 2, marks: ["B"] },
-    ultimate: { damage: 3, marks: ["A", "C"] },
-  } },
-  丙: { maxHp: 9, moves: {
-    basic: { damage: 2, marks: [] }, skill: { damage: 3, marks: ["C"] },
-    ultimate: { damage: 6, marks: [] },
-  } },
-} as const satisfies Record<Hero, HeroSpec>
+export const HEROES: Record<Hero, HeroSpec> = {
+  甲: { name: "甲", role: "铺场", maxHp: 13 },
+  乙: { name: "乙", role: "点火", maxHp: 11 },
+  丙: { name: "丙", role: "兑现", maxHp: 11 },
+}
