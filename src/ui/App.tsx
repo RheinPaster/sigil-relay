@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
-import { CARDS } from "../cards/catalog"
-import { AP_PER_TURN } from "../engine/game"
+import { AP_LIMIT, AP_PER_TURN, bondStatus, handStatus } from "../engine/game"
 import type { Action, GameState } from "../engine/types"
 import { Battlefield } from "./Battlefield"
 import { Hand } from "./Hand"
+import { reasonText } from "./presentation"
 import "./style.css"
 
 type Overlay = "guide" | "log" | null
 type LogLine = { round: number; text: string; tone: string }
 type Props = { state: GameState; lines: readonly LogLine[]; dispatch: (action: Action) => void; restart: () => void }
+type TargetPick = { type: "play"; card: string } | { type: "bond" }
 
 function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -25,36 +26,41 @@ function Dialog({ title, close, children }: { title: string; close: () => void; 
   </dialog>
 }
 
-export function PairGuide() {
-  return <section className="pair-guide" aria-label="组合速查"><h3>状态组合</h3>
-    <div className="pair-list">{([
-      ["A", "B", "削弱", "目标下回合输出 −3"], ["A", "C", "直伤", "立即伤害 4"], ["B", "C", "恢复", "目标回复 4"],
-    ] as const).map(([a, b, title, effect]) => <div className="pair" key={a + b} title={effect}>
-      <span className={"chip mark-" + a}>{a}</span><i>+</i><span className={"chip mark-" + b}>{b}</span>
-      <strong>{title}</strong><small>{effect}</small>
-    </div>)}</div>
-  </section>
-}
-
 export function App({ state, lines, dispatch, restart }: Props) {
-  const [armed, setArmed] = useState<string | null>(null)
+  const [armed, setArmed] = useState<TargetPick | null>(null)
   const [overlay, setOverlay] = useState<Overlay>(null)
   const close = () => setOverlay(null)
   const player = state.player
+  const unit = player.units[player.active]
+  const bond = bondStatus(state)
+  const hand = handStatus(state)
   const finished = state.phase.kind === "finished"
   const alive = state.enemies.map((enemy, index) => ({ enemy, index })).filter(e => e.enemy.hp > 0)
+  const selected = armed?.type === "play" ? hand.find(info => info.card === armed.card)?.display.name : null
 
   function pickCard(id: string) {
     if (finished) return
-    const card = CARDS[id]
+    const info = hand.find(entry => entry.card === id && entry.playable)
+    if (!info) return
+    const card = info.display
     if (card.aim !== "enemy") { setArmed(null); dispatch({ type: "play", card: id }); return }
     if (alive.length === 1) { setArmed(null); dispatch({ type: "play", card: id, target: alive[0].index }); return }
-    setArmed(armed === id ? null : id)
+    setArmed(armed?.type === "play" && armed.card === id ? null : { type: "play", card: id })
+  }
+
+  function pickBond() {
+    if (bond.reason) return
+    if (bond.targets.length > 1) {
+      setArmed(armed?.type === "bond" ? null : { type: "bond" })
+      return
+    }
+    setArmed(null)
+    dispatch({ type: "bond", target: bond.targets[0] })
   }
 
   function pickEnemy(index: number) {
     if (!armed || finished) return
-    dispatch({ type: "play", card: armed, target: index })
+    dispatch({ ...armed, target: index })
     setArmed(null)
   }
 
@@ -70,34 +76,44 @@ export function App({ state, lines, dispatch, restart }: Props) {
     </header>
 
     <main className="board">
-      <Battlefield state={state} armed={armed} onEnemyClick={pickEnemy}
-        onSwitch={hero => dispatch({ type: "switch", to: hero })} latest={latest} />
+      <Battlefield state={state} armed={armed !== null && !finished} onEnemyClick={pickEnemy}
+        onSwitch={hero => { setArmed(null); dispatch({ type: "switch", to: hero }) }} latest={latest} />
 
       {finished ? <div className="result">
         <h2>{state.phase.kind === "finished" && state.phase.winner === "player" ? "我方胜利" : "我方全灭"}</h2>
         <p>对战结束于第 {state.round} 回合</p>
         <div className="result-actions">
-          <button className="end" onClick={restart}>再来一局</button>
+          <button className="end" onClick={() => { setArmed(null); restart() }}>再来一局</button>
           <button className="ghost" onClick={() => setOverlay("log")}>查看战报</button>
         </div>
       </div> : <div className="hud">
-        <div className="ap"><span>费用</span><b>{player.ap}</b><small>/{AP_PER_TURN}</small>
-          <i className="pips" aria-hidden="true">{[1, 2, 3, 4].map(n => <em key={n} className={n <= player.ap ? "on" : ""} />)}</i></div>
-        <button className="end" onClick={() => { setArmed(null); dispatch({ type: "end" }) }}>结束回合 <span aria-hidden="true">→</span></button>
+        <div className="bond-control">
+          <button className="ghost bond" disabled={bond.reason !== null} onClick={pickBond}
+            aria-label={unit.spec.name + "羁绊技，" + unit.bond + " / 3，" + (reasonText(bond.reason) || unit.spec.bondText)}>
+            羁绊技 <b>{unit.bond}/3</b>
+          </button>
+          <small>{unit.spec.bondText}</small>
+        </div>
+        <div className="ap" role="meter" aria-label="行动点" aria-valuemin={0} aria-valuemax={AP_LIMIT} aria-valuenow={player.ap}>
+          <span>行动点 <b>{player.ap}/{AP_LIMIT}</b></span>
+          <i className="pips" aria-hidden="true">{Array.from({ length: AP_LIMIT }, (_, index) =>
+            <em key={index} className={index < player.ap ? "on" : ""} />)}</i></div>
+        <button className="end" onClick={() => { setArmed(null); dispatch({ type: "end" }) }}>结束回合</button>
       </div>}
 
-      {armed && <div className="hint" role="status">已选中「{CARDS[armed].name}」，点一只怪出牌
+      {armed && !finished && <div className="hint" role="status">
+        {armed.type === "bond" ? "选择一名敌人释放羁绊技" : "已选中「" + selected + "」，点击一名敌人出牌"}
         <button onClick={() => setArmed(null)}>取消</button></div>}
 
-      <Hand state={state} armed={armed} play={pickCard} />
+      <Hand state={state} status={hand} armed={armed?.type === "play" ? armed.card : null} play={pickCard} />
     </main>
 
     {overlay === "guide" && <Dialog title="对战玩法" close={close}><div className="guide-copy">
-      <p>打倒场上三只怪即可获胜。每回合 4 点费用，出牌花费用，换人花 1 费。</p>
-      <p>所有伤害和状态都来自手牌。<b>角色专属牌只有该角色出战时才能打。</b></p>
-      <PairGuide />
-      <p>同一目标身上两个不同状态立即配对并消耗。单个状态保留到目标下个回合结束，同名刷新。</p>
-      <p>起手 5 张，每回合抽 2 张，手牌上限 8，牌库不洗回——每张牌一局只能打一次。</p></div></Dialog>}
+      <p>打倒场上三只怪即可获胜。开局行动点 {AP_PER_TURN}/{AP_LIMIT}，之后每回合开始加 {AP_PER_TURN} 点，最多 {AP_LIMIT} 点。出牌消耗牌面标明的行动点，换人免费，可随时结束回合并保留剩余行动点。</p>
+      <p>普通攻击会随出战角色变化。每打出一张牌，出战角色获得 1 点羁绊。满 3 点可免费释放羁绊技，释放后清零。</p>
+      <p>手牌只有四种：普通攻击（伤害等于攻击力）、防御（本回合减伤 4）、集气（行动点 +1）、抽卡（抽 2 张）。每层破绽使目标受到的伤害 +2，最多 3 层。</p>
+      <p>护盾先抵挡伤害，未用完的部分在敌方行动后清除。</p>
+      <p>起手 5 张，之后每回合抽 2 张。手牌上限 8，满手时跳过抽牌。牌库空时洗回弃牌再抽，两堆都空时跳过。</p></div></Dialog>}
 
     {overlay === "log" && <Dialog title="本局战报" close={close}><ol className="log-list">
       {[...lines].reverse().map((line, index) => <li key={lines.length - index} className={"log-" + line.tone}>
