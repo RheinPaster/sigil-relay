@@ -1,12 +1,12 @@
 import { StrictMode, useReducer } from "react"
 import { createRoot } from "react-dom/client"
 import { applyAction, createGame } from "./engine/game"
-import type { Action, GameState } from "./engine/types"
+import type { Action, GameEvent, GameState } from "./engine/types"
 import { App } from "./ui/App"
 import { logBatch } from "./ui/presentation"
 import type { LogLine } from "./ui/presentation"
 
-type Session = { state: GameState; lines: LogLine[] }
+type Session = { state: GameState; lines: LogLine[]; events: readonly GameEvent[] }
 type Message = { kind: "act"; action: Action } | { kind: "restart"; seed: number }
 
 function newSeed() {
@@ -15,13 +15,13 @@ function newSeed() {
 
 function start(seed: number): Session {
   const result = createGame(seed)
-  return { state: result.state, lines: logBatch(result.events, result.state, 1) }
+  return { state: result.state, lines: logBatch(result.events, result.state, 1), events: result.events }
 }
 
 function reduce(session: Session, message: Message): Session {
   if (message.kind === "restart") return start(message.seed)
   const result = applyAction(session.state, message.action)
-  return { state: result.state, lines: [...session.lines, ...logBatch(result.events, result.state, session.state.round)] }
+  return { state: result.state, lines: [...session.lines, ...logBatch(result.events, result.state, session.state.round)], events: result.events }
 }
 
 const seedParam = new URLSearchParams(location.search).get("seed")
@@ -31,7 +31,7 @@ const initialSeed = fixedSeed ?? newSeed()
 
 function Game() {
   const [session, send] = useReducer(reduce, initialSeed, start)
-  return <App state={session.state} lines={session.lines}
+  return <App state={session.state} lines={session.lines} events={session.events}
     dispatch={action => send({ kind: "act", action })}
     restart={() => send({ kind: "restart", seed: fixedSeed ?? newSeed() })} />
 }

@@ -1,91 +1,164 @@
-import { pieces } from "../assets/visuals"
+import { useEffect, useRef } from "react"
+import type { PointerEvent } from "react"
+import heart from "../assets/card-heart.png"
+import { pieces, portraits } from "../assets/visuals"
 import { HERO_ORDER } from "../cards/roster"
-import type { Combatant, Enemy, GameState, Hero } from "../engine/types"
+import type { Enemy, GameEvent, GameState, Hero } from "../engine/types"
 
-const FOE_EMOJI: Record<string, string> = { quan: "👊", nian: "🫧", yao: "💊" }
+export function CardDefinitions() {
+  return <svg width="0" height="0" className="card-definitions" aria-hidden="true">
+    <defs>
+      <clipPath id="foil-window" clipPathUnits="objectBoundingBox">
+        <path clipRule="evenodd" d="M0 0H1V1H0Z M.247 .0345H.845 V.216Q.845 .229 .862 .240 L.932 .276Q.944 .282 .9585 .282 V.859H.839Q.814 .859 .799 .877 L.716 .949Q.699 .9655 .680 .9655 H.320Q.301 .9655 .284 .949 L.201 .877Q.186 .859 .161 .859 H.0415V.141A.182 .121333 0 0 0 .247 .0345Z" />
+      </clipPath>
+      <linearGradient id="attack-steel"><stop offset="50%" stopColor="#b5e4fa" /><stop offset="50%" stopColor="#85b8ec" /></linearGradient>
+      <linearGradient id="attack-gold"><stop offset="50%" stopColor="#ffd363" /><stop offset="50%" stopColor="#f7aa60" /></linearGradient>
+    </defs>
+  </svg>
+}
 
 function intentOf(enemy: Enemy) {
-  if (enemy.stunned) return { text: "眩晕", tone: "breach" }
+  if (enemy.hp <= 0) return { text: "已倒下", tone: "muted" }
+  if (enemy.stunned) return { text: "眩晕 · 跳过行动", tone: "breach" }
   const intent = enemy.intents[enemy.cursor % enemy.intents.length]
   switch (intent.kind) {
-    case "attack": return { text: "攻击", tone: "atk" }
+    case "attack": return { text: "攻击 · " + enemy.atk, tone: "atk" }
     case "breach": return { text: "施加破绽", tone: "breach" }
     case "heal": return { text: "回复 " + intent.value, tone: "heal" }
     case "buff": return { text: "攻击 +" + intent.value, tone: "buff" }
   }
 }
 
-function CornerStats({ unit }: { unit: Combatant }) {
-  return <>
-    <span className="corner-stat attack-stat"><small>攻击</small><b>{unit.atk}</b></span>
-    <span className="corner-stat health-stat"><small>生命</small><b key={unit.hp}>{unit.hp}</b></span>
-  </>
+function useImpact<T extends HTMLElement>(events: readonly GameEvent[], side: "player" | "enemy", id: string) {
+  const ref = useRef<T>(null)
+  useEffect(() => {
+    const hit = events.some(event => {
+      if (event.type !== "damaged" && event.type !== "blocked") return false
+      const target = event.target
+      return target.side === side && (target.side === "player" ? target.hero === id : target.id === id)
+    })
+    if (!hit || matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    const animation = ref.current?.animate([
+      { translate: "0 0", filter: "brightness(1)" },
+      { translate: "-5px 4px", filter: "brightness(1.32)", offset: .22 },
+      { translate: "4px 1px", filter: "brightness(1.08)", offset: .55 },
+      { translate: "0 0", filter: "brightness(1)" },
+    ], { duration: 310, easing: "ease-out" })
+    return () => animation?.cancel()
+  }, [events, side, id])
+  return ref
 }
 
-function Status({ breach, block = 0 }: { breach: number; block?: number }) {
-  if (breach === 0 && block === 0) return null
-  return <span className="chips">
-    {breach > 0 && <span className="chip breach">破绽 {breach}</span>}
-    {block > 0 && <span className="chip block">护盾 {block}</span>}
-  </span>
+function moveFoil(event: PointerEvent<HTMLDivElement>) {
+  if (event.pointerType !== "mouse" || !matchMedia("(hover: hover) and (prefers-reduced-motion: no-preference)").matches) return
+  const card = event.currentTarget
+  const box = card.getBoundingClientRect()
+  card.style.setProperty("--pointer-x", (event.clientX - box.left) * 100 / box.width + "%")
+  card.style.setProperty("--pointer-y", (event.clientY - box.top) * 100 / box.height + "%")
 }
 
-function HeroCard({ state, hero, onSwitch }: { state: GameState; hero: Hero; onSwitch: (h: Hero) => void }) {
+function resetFoil(event: PointerEvent<HTMLDivElement>) {
+  event.currentTarget.style.removeProperty("--pointer-x")
+  event.currentTarget.style.removeProperty("--pointer-y")
+}
+
+const gems = ["mint", "violet", "blue", "rose"]
+
+function HeroCard({ state, hero, busy, events, onSwitch }: {
+  state: GameState; hero: Hero; busy: boolean; events: readonly GameEvent[]; onSwitch: (h: Hero) => void
+}) {
   const unit = state.player.units[hero]
   const active = hero === state.player.active
   const down = unit.hp <= 0
-  const canSwitch = !active && !down && state.phase.kind !== "finished"
-  const status = down ? "已倒下" : active ? "出战" : canSwitch ? "换人" : ""
-  return <button className={"char hero" + (active ? " active" : "") + (down ? " down" : "") +
-    (!down && unit.bond === 3 ? " bond-ready" : "")}
-    disabled={!canSwitch} onClick={() => onSwitch(hero)}
-    title={status + "\n" + unit.spec.normalAttack.name + " · " + unit.spec.bondText}>
-    <CornerStats unit={unit} />
-    <div className="art"><img src={pieces[hero].art} alt="" /></div>
-    <Status breach={unit.breach} block={unit.block} />
-    <div className="foot">
-      <div className="name-line"><b>{unit.spec.name}</b><span>{status}</span></div>
-      <span className="hero-bond" aria-label={"羁绊 " + unit.bond + " / 3"}>
-        <span className="bond-pips" aria-hidden="true">{[1, 2, 3].map(n =>
-          <i key={n} className={n <= unit.bond ? "on" : ""} />)}</span>
-        <b>{unit.bond}/3</b>
-      </span>
+  const disabled = down || state.phase.kind === "finished"
+  const status = down ? "已倒下" : active ? "出战" : "换人"
+  const art = portraits[unit.spec.bondId]
+  const face = useImpact<HTMLDivElement>(events, "player", hero)
+  const label = `${unit.spec.name}，${status}，生命 ${unit.hp}，攻击力 ${unit.atk}，护盾 ${unit.block}，羁绊 ${unit.bond}/3${unit.breach ? "，破绽 " + unit.breach : ""}`
+  return <button type="button" className={"unit char hero" + (active ? " active" : "") + (down ? " down" : "") +
+    (unit.bond === 3 && !down ? " bond-ready" : "")}
+    disabled={disabled} aria-disabled={!disabled && (active || busy) ? true : undefined}
+    aria-pressed={active} aria-label={label}
+    title={label + "\n" + unit.spec.normalAttack.name + " · " + unit.spec.bondText}
+    onClick={() => { if (!active && !busy) onSwitch(hero) }}>
+    <div className="card-frame show-values" ref={face} onPointerMove={moveFoil} onPointerLeave={resetFoil} onPointerCancel={resetFoil}>
+      <div className={"portrait" + (art ? "" : " portrait-fallback")}><img src={art ?? pieces[hero].art} alt="" /></div>
+      <div className="rim" aria-hidden="true" />
+      <div className="corner life" aria-hidden="true"><img className="icon" src={heart} alt="" /><span className="sample-value">{unit.hp}</span></div>
+      <div className="corner bond" aria-hidden="true">
+        <ul className="diamonds">{gems.map((gem, index) =>
+          <li key={gem} className={`gem ${gem}${(index === 3 ? unit.bond === 3 : index < unit.bond) ? " on" : ""}`} />)}</ul>
+      </div>
+      {unit.breach > 0 && <span className="hero-breach">破绽 {unit.breach}</span>}
+      <div className="corner attack" aria-hidden="true"><span className="symbol sword">
+        <svg viewBox="0 0 64 84" aria-hidden="true">
+          <g stroke="var(--icon-outline)" strokeWidth="5.8" strokeLinejoin="round">
+            <path d="M11 29H53V52Q53 58 49 63L35 79Q32 82 29 79L15 63Q11 58 11 52Z" fill="url(#attack-steel)" />
+            <rect x="24" y="4" width="16" height="23" rx="6" fill="#ef936e" />
+            <rect x="5" y="22" width="54" height="12" rx="5" fill="url(#attack-gold)" />
+          </g>
+        </svg>
+        <span className="sample-value">{unit.atk}</span>
+      </span></div>
+      <div className="corner defense" aria-hidden="true"><span className="symbol shield" /><span className="sample-value">{unit.block}</span></div>
+      <span className="unit-name">{unit.spec.name}</span>
     </div>
   </button>
 }
 
-function FoeCard({ enemy, armed, onClick }: { enemy: Enemy; armed: boolean; onClick: () => void }) {
+function BossEmblem({ id }: { id: string }) {
+  if (id !== "quan") return <span className="boss-mark">{id === "nian" ? "念" : id === "yao" ? "药" : "印"}</span>
+  return <svg viewBox="0 0 192 148" width="192" height="148">
+    <path d="M63 130V111L48 95Q43 89 43 82V57Q43 49 51 46L57 44V31Q57 22 66 21L84 20Q89 20 93 23L97 17Q100 12 106 13L122 16Q128 17 130 23L135 23Q142 23 146 30L151 43L155 46Q161 52 159 61L150 94Q147 101 139 110V130Z" fill="#bd8357" stroke="#33201c" strokeWidth="6" strokeLinejoin="round" />
+    <path d="M66 26L82 25Q87 25 89 28L88 57L74 61L61 55V33Q61 28 66 26ZM104 18L120 21Q126 22 127 28L123 55L94 58L97 25Q99 20 104 18ZM134 29Q140 29 143 35L151 54L143 68L127 57Z" fill="#edd09e" />
+    <path d="M46 58Q53 48 63 49L100 55Q110 58 109 65Q107 73 96 74L76 73L66 83L50 87M75 74L90 88L89 98M121 72L112 87M62 108Q100 118 140 109M64 126H139" fill="none" stroke="#654035" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+}
+
+function FoeCard({ enemy, armed, preparing, events, onClick }: {
+  enemy: Enemy; armed: boolean; preparing: boolean; events: readonly GameEvent[]; onClick: () => void
+}) {
   const down = enemy.hp <= 0
   const intent = intentOf(enemy)
-  return <button className={"char foe" + (down ? " down" : "") + (armed && !down ? " targetable" : "")}
-    disabled={down || !armed} title={down ? "已倒下" : armed ? "选择此目标" : enemy.name} onClick={onClick}>
-    <CornerStats unit={enemy} />
-    <div className="art"><span aria-hidden="true">{FOE_EMOJI[enemy.id] ?? "◆"}</span></div>
-    {!down && <Status breach={enemy.breach} />}
-    <div className="foot"><div className="name-line"><b>{enemy.name}</b></div>
-      {!down && <span className={"intent tone-" + intent.tone}>{intent.text}</span>}
-    </div>
-  </button>
+  const targetable = armed && !down
+  const face = useImpact<HTMLButtonElement>(events, "enemy", enemy.id)
+  return <div className="boss-zone">
+    <button type="button" ref={face} className={"boss-card foe" + (down ? " down" : "") + (targetable ? " targetable" : "") +
+      (preparing && !down && !enemy.stunned ? " preparing" + (intent.tone === "atk" ? " attack-motion" : "") : "")}
+      disabled={!targetable} onClick={onClick}
+      title={targetable ? "选择此目标" : enemy.name}
+      aria-label={`${enemy.name}，生命 ${enemy.hp}/${enemy.maxHp}，${intent.text}，破绽 ${enemy.breach} 层`}>
+      <span className="boss-emblem" aria-hidden="true"><BossEmblem id={enemy.id} /></span>
+      <span className="boss-caption">
+        <strong>{enemy.name}</strong>
+        <span className="boss-health">生命 <b>{enemy.hp}</b> / {enemy.maxHp}</span>
+        <span className="boss-health-bar" aria-hidden="true"><i style={{ width: `${Math.max(0, enemy.hp / enemy.maxHp) * 100}%` }} /></span>
+      </span>
+    </button>
+    <dl className="boss-status">
+      <div><dt>行动预告</dt><dd className={"tone-" + intent.tone}>{intent.text}</dd></div>
+      <div><dt>破绽</dt><dd>{enemy.breach} 层</dd></div>
+    </dl>
+  </div>
 }
 
-export function Battlefield({ state, armed, onEnemyClick, onSwitch, latest }: {
-  state: GameState
-  armed: boolean
-  onEnemyClick: (index: number) => void
-  onSwitch: (hero: Hero) => void
-  latest: string
+export function Battlefield({ state, events, armed, preparing, onEnemyClick, onSwitch, latest }: {
+  state: GameState; events: readonly GameEvent[]; armed: boolean; preparing: boolean;
+  onEnemyClick: (index: number) => void; onSwitch: (hero: Hero) => void; latest: string
 }) {
-  return <>
-    <section className="lane enemy" aria-label="敌方">
-      {state.enemies.map((enemy, index) => <FoeCard key={enemy.id} enemy={enemy} armed={armed}
-        onClick={() => onEnemyClick(index)} />)}
+  const action = preparing && state.enemies.find(enemy => enemy.hp > 0 && !enemy.stunned)
+  return <div className="arena">
+    <section className={"lane enemy" + (state.enemies.length === 1 ? "" : " enemy-multiple")} aria-label="敌方">
+      {state.enemies.map((enemy, index) => <FoeCard key={enemy.id} enemy={enemy}
+        armed={armed && !preparing} preparing={preparing} events={events} onClick={() => onEnemyClick(index)} />)}
     </section>
-    <div className="divider">
-      <span className="round">第 {String(state.round).padStart(2, "0")} 回合</span>
-      <span className="latest" aria-live="polite">{latest}</span>
+    <div className="centerline">
+      <div key={state.round} className="round-stamp" aria-live="polite"><span>回合</span><b>{String(state.round).padStart(2, "0")}</b></div>
+      <span className="turn-action" role="status">{action ? action.name + (intentOf(action).tone === "atk" ? "出手" : "行动") : ""}</span>
+      <span className="sr-only" aria-live="polite">{latest}</span>
     </div>
     <section className="lane player" aria-label="我方小队">
-      {HERO_ORDER.map(hero => <HeroCard key={hero} state={state} hero={hero} onSwitch={onSwitch} />)}
+      {HERO_ORDER.map(hero => <HeroCard key={hero} state={state} hero={hero} busy={preparing} events={events} onSwitch={onSwitch} />)}
     </section>
-  </>
+  </div>
 }
