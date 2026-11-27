@@ -42,7 +42,7 @@ export type HeroSpec = {
 
 export type Unit = Combatant & {
   spec: HeroSpec
-  bond: 0 | 1 | 2 | 3
+  bond: 0 | 1 | 2 | 3 | 4
   block: number
 }
 

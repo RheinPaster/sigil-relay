@@ -97,7 +97,7 @@ function playCard(state: GameState, card: Card, index: number | undefined, event
   player.hand.splice(player.hand.indexOf(card.id), 1)
   setAP(state, player.ap - card.cost, events)
   events.push({ type: "played", card: card.id, name: card.name })
-  if (bond < 3) setBond(state, player.active, (bond + 1) as Unit["bond"], events)
+  if (bond < 4) setBond(state, player.active, (bond + 1) as Unit["bond"], events)
   resolveCard(state, card, target, events)
   player.discard.push(card.id)
 }
@@ -158,7 +158,7 @@ function targetReason(state: GameState, index: number | undefined): Reason | nul
 export function bondStatus(state: GameState): { reason: Reason | null; targets: number[] } {
   const unit = activeUnit(state)
   const targets = unit.spec.bondAim === "enemy" ? state.enemies.flatMap((enemy, i) => enemy.hp > 0 ? [i] : []) : []
-  const reason = state.phase.kind === "finished" ? "finished" : unit.bond !== 3 ? "bondNotReady"
+  const reason = state.phase.kind === "finished" ? "finished" : unit.bond !== 4 ? "bondNotReady"
     : unit.spec.bondAim && !targets.length ? "invalidTarget" : null
   return { reason, targets }
 }

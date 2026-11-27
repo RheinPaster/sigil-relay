@@ -17,7 +17,7 @@ function play(state: GameState, card: string, target?: number) {
 }
 
 function bond(state: GameState, target?: number) {
-  state.player.units[state.player.active].bond = 3
+  state.player.units[state.player.active].bond = 4
   return applyAction(state, { type: "bond", target })
 }
 
@@ -33,21 +33,21 @@ describe("角色与羁绊", () => {
     ])
   })
 
-  it("只对出牌的出战角色累计羁绊，封顶 3，免费使用后清零", () => {
+  it("只对出牌的出战角色累计羁绊，封顶 4，免费使用后清零", () => {
     let s = battle(0)
     s.player.ap = 5
     expect(applyAction(s, { type: "bond" }).state).toBe(s)
-    for (const card of ["集气", "集气", "集气", "集气"]) s = play(s, card).state
-    expect(Object.values(s.player.units).map(u => u.bond)).toEqual([3, 0, 0])
+    for (const card of ["集气", "集气", "集气", "集气", "集气"]) s = play(s, card).state
+    expect(Object.values(s.player.units).map(u => u.bond)).toEqual([4, 0, 0])
     s = applyAction(s, { type: "switch", to: "乙" }).state
     expect(bondStatus(s).reason).toBe("bondNotReady")
     s = play(s, "集气").state
-    expect(Object.values(s.player.units).map(u => u.bond)).toEqual([3, 1, 0])
+    expect(Object.values(s.player.units).map(u => u.bond)).toEqual([4, 1, 0])
     s = applyAction(s, { type: "switch", to: "甲" }).state
     s.player.ap = 0
     const result = applyAction(s, { type: "bond" })
     expect([result.state.player.units.甲.bond, result.state.player.ap, result.state.round]).toEqual([0, 0, 1])
-    expect(s.player.units.甲.bond).toBe(3)
+    expect(s.player.units.甲.bond).toBe(4)
     expect(result.events).toContainEqual({ type: "bondUsed", hero: "甲" })
   })
 
@@ -78,7 +78,7 @@ describe("角色与羁绊", () => {
     const s = battle(1)
     const hit = play(s, NORMAL_ATTACK, 0)
     expect(hit.events.filter(e => e.type === "damaged").map(e => e.value)).toEqual([2, 2])
-    s.player.units.甲.bond = 3
+    s.player.units.甲.bond = 4
     expect(bondStatus(s).targets).toEqual([0])
     expect(applyAction(s, { type: "bond" }).events).toEqual([{ type: "rejected", reason: "noTarget" }])
     expect(applyAction(s, { type: "bond", target: 99 }).state).toBe(s)

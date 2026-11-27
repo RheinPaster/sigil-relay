@@ -64,30 +64,39 @@ function resetFoil(event: PointerEvent<HTMLDivElement>) {
 
 const gems = ["mint", "violet", "blue", "rose"]
 
-function HeroCard({ state, hero, busy, events, onSwitch }: {
-  state: GameState; hero: Hero; busy: boolean; events: readonly GameEvent[]; onSwitch: (h: Hero) => void
+function HeroCard({ state, hero, busy, events, onSwitch, onBond }: {
+  state: GameState; hero: Hero; busy: boolean; events: readonly GameEvent[];
+  onSwitch: (h: Hero) => void; onBond: () => void
 }) {
   const unit = state.player.units[hero]
   const active = hero === state.player.active
   const down = unit.hp <= 0
   const disabled = down || state.phase.kind === "finished"
+  const ready = active && unit.bond === 4 && !down
   const status = down ? "已倒下" : active ? "出战" : "换人"
   const art = portraits[unit.spec.bondId]
   const face = useImpact<HTMLDivElement>(events, "player", hero)
-  const label = `${unit.spec.name}，${status}，生命 ${unit.hp}，攻击力 ${unit.atk}，护盾 ${unit.block}，羁绊 ${unit.bond}/3${unit.breach ? "，破绽 " + unit.breach : ""}`
+  const label = `${unit.spec.name}，${status}，生命 ${unit.hp}，攻击力 ${unit.atk}，护盾 ${unit.block}，羁绊 ${unit.bond}/4${unit.breach ? "，破绽 " + unit.breach : ""}`
   return <button type="button" className={"unit char hero" + (active ? " active" : "") + (down ? " down" : "") +
-    (unit.bond === 3 && !down ? " bond-ready" : "")}
-    disabled={disabled} aria-disabled={!disabled && (active || busy) ? true : undefined}
-    aria-pressed={active} aria-label={label}
-    title={label + "\n" + unit.spec.normalAttack.name + " · " + unit.spec.bondText}
-    onClick={() => { if (!active && !busy) onSwitch(hero) }}>
+    (ready ? " bond-ready" : "")}
+    disabled={disabled}
+    aria-disabled={!disabled && (busy || (active && unit.bond < 4)) ? true : undefined}
+    aria-pressed={active} aria-label={label + (ready ? "，羁绊技就绪，点击释放" : "")}
+    title={label + "\n" + unit.spec.normalAttack.name + " · " + unit.spec.bondText + (ready ? "\n点击释放羁绊技" : "")}
+    onClick={() => {
+      if (busy) return
+      if (!active) onSwitch(hero)
+      else if (ready) onBond()
+    }}>
     <div className="card-frame show-values" ref={face} onPointerMove={moveFoil} onPointerLeave={resetFoil} onPointerCancel={resetFoil}>
       <div className={"portrait" + (art ? "" : " portrait-fallback")}><img src={art ?? pieces[hero].art} alt="" /></div>
       <div className="rim" aria-hidden="true" />
       <div className="corner life" aria-hidden="true"><img className="icon" src={heart} alt="" /><span className="sample-value">{unit.hp}</span></div>
       <div className="corner bond" aria-hidden="true">
-        <ul className="diamonds">{gems.map((gem, index) =>
-          <li key={gem} className={`gem ${gem}${(index === 3 ? unit.bond === 3 : index < unit.bond) ? " on" : ""}`} />)}</ul>
+        <ul className="diamonds">{gems.map((gem, index) => {
+          const lit = index < unit.bond
+          return <li key={gem + (lit ? ":lit" : ":dim")} className={`gem ${gem}${lit ? " on" : ""}`} />
+        })}</ul>
       </div>
       {unit.breach > 0 && <span className="hero-breach">破绽 {unit.breach}</span>}
       <div className="corner attack" aria-hidden="true"><span className="symbol sword">
@@ -142,15 +151,15 @@ function FoeCard({ enemy, armed, preparing, events, onClick }: {
   </div>
 }
 
-export function Battlefield({ state, events, armed, preparing, onEnemyClick, onSwitch, latest }: {
-  state: GameState; events: readonly GameEvent[]; armed: boolean; preparing: boolean;
-  onEnemyClick: (index: number) => void; onSwitch: (hero: Hero) => void; latest: string
+export function Battlefield({ state, events, armed, busy, preparing, onEnemyClick, onSwitch, onBond, latest }: {
+  state: GameState; events: readonly GameEvent[]; armed: boolean; busy: boolean; preparing: boolean;
+  onEnemyClick: (index: number) => void; onSwitch: (hero: Hero) => void; onBond: () => void; latest: string
 }) {
   const action = preparing && state.enemies.find(enemy => enemy.hp > 0 && !enemy.stunned)
   return <div className="arena">
     <section className={"lane enemy" + (state.enemies.length === 1 ? "" : " enemy-multiple")} aria-label="敌方">
       {state.enemies.map((enemy, index) => <FoeCard key={enemy.id} enemy={enemy}
-        armed={armed && !preparing} preparing={preparing} events={events} onClick={() => onEnemyClick(index)} />)}
+        armed={armed && !busy} preparing={preparing} events={events} onClick={() => onEnemyClick(index)} />)}
     </section>
     <div className="centerline">
       <div key={state.round} className="round-stamp" aria-live="polite"><span>回合</span><b>{String(state.round).padStart(2, "0")}</b></div>
@@ -158,7 +167,8 @@ export function Battlefield({ state, events, armed, preparing, onEnemyClick, onS
       <span className="sr-only" aria-live="polite">{latest}</span>
     </div>
     <section className="lane player" aria-label="我方小队">
-      {HERO_ORDER.map(hero => <HeroCard key={hero} state={state} hero={hero} busy={preparing} events={events} onSwitch={onSwitch} />)}
+      {HERO_ORDER.map(hero => <HeroCard key={hero} state={state} hero={hero} busy={busy} events={events}
+        onSwitch={onSwitch} onBond={onBond} />)}
     </section>
   </div>
 }

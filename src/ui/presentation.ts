@@ -7,7 +7,7 @@ export function reasonText(why: Reason | null): string {
     case "notInHand": return "手中无此牌"
     case "invalidTarget": return "目标无效"
     case "noTarget": return "需要选择目标"
-    case "bondNotReady": return "需要 3 点羁绊"
+    case "bondNotReady": return "需要 4 点羁绊"
     default: return ""
   }
 }
