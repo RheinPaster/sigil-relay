@@ -8,6 +8,10 @@ export function reasonText(why: Reason | null): string {
     case "invalidTarget": return "目标无效"
     case "noTarget": return "需要选择目标"
     case "bondNotReady": return "需要 4 点羁绊"
+    case "wrongOwner": return "需由该专属角色出战"
+    case "oncePerRound": return "本回合已用过"
+    case "pendingChoice": return "请先完成当前选择"
+    case "noCards": return "当前手牌或牌堆无法发动"
     default: return ""
   }
 }
@@ -53,10 +57,11 @@ export function eventText(event: GameEvent, state: GameState): string | null {
     case "activeChanged": return "换上 " + state.player.units[event.to].spec.name
     case "switched": return state.player.units[event.to].spec.name + " 出战"
     case "enemyActed": return event.name + "：" + event.text
+    case "combatNote": return event.text
     case "deckRecycled": return "将 " + event.count + " 张弃牌洗回牌库"
     case "drawSkipped": return event.why === "full" ? "手牌已满，跳过抽牌" : "牌库和弃牌堆均为空"
     case "rejected": return reasonText(event.reason)
-    case "gameOver": return event.winner === "player" ? "我方胜利" : "我方全灭"
+    case "gameOver": return event.winner === "player" ? "我方胜利" : state.trial && state.round === 10 ? "讨伐失败" : "我方全灭"
     default: return null
   }
 }

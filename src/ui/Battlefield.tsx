@@ -3,6 +3,8 @@ import type { PointerEvent } from "react"
 import heart from "../assets/card-heart.png"
 import { pieces, portraits } from "../assets/visuals"
 import { HERO_ORDER } from "../cards/roster"
+import { TRIAL_HEROES } from "../cards/trial"
+import { bossMove, trialBondReason } from "../engine/trial"
 import type { Enemy, GameEvent, GameState, Hero } from "../engine/types"
 
 export function CardDefinitions() {
@@ -64,27 +66,31 @@ function resetFoil(event: PointerEvent<HTMLDivElement>) {
 
 const gems = ["mint", "violet", "blue", "rose"]
 
-function HeroCard({ state, hero, busy, events, onSwitch, onBond }: {
+function HeroCard({ state, hero, busy, events, onSwitch, onBond, onPick, targetable }: {
   state: GameState; hero: Hero; busy: boolean; events: readonly GameEvent[];
-  onSwitch: (h: Hero) => void; onBond: () => void
+  onSwitch: (h: Hero) => void; onBond: () => void; onPick?: (h: Hero) => void; targetable: boolean
 }) {
   const unit = state.player.units[hero]
   const active = hero === state.player.active
   const down = unit.hp <= 0
   const disabled = down || state.phase.kind === "finished"
-  const ready = active && unit.bond === 4 && !down
-  const status = down ? "已倒下" : active ? "出战" : "换人"
+  const ready = active && unit.bond === 4 && !down && (!state.trial || !trialBondReason(state))
+  const switchCost = state.trial ? (state.trial.freeSwitchUsed ? 1 : 0) : null
+  const status = down ? "已倒下" : targetable ? "可选队员" : active ? "出战" : switchCost === null ? "换人" : switchCost ? "换人 1 费" : "免费换人"
   const art = portraits[unit.spec.bondId]
+  const role = state.trial ? TRIAL_HEROES[unit.spec.bondId] : null
   const face = useImpact<HTMLDivElement>(events, "player", hero)
   const label = `${unit.spec.name}，${status}，生命 ${unit.hp}，攻击力 ${unit.atk}，护盾 ${unit.block}，羁绊 ${unit.bond}/4${unit.breach ? "，破绽 " + unit.breach : ""}`
   return <button type="button" className={"unit char hero" + (active ? " active" : "") + (down ? " down" : "") +
-    (ready ? " bond-ready" : "")}
+    (ready ? " bond-ready" : "") + (targetable ? " ally-target" : "")}
     disabled={disabled}
-    aria-disabled={!disabled && (busy || (active && unit.bond < 4)) ? true : undefined}
+    aria-disabled={!disabled && (busy || (active && !ready && !targetable)) ? true : undefined}
     aria-pressed={active} aria-label={label + (ready ? "，羁绊技就绪，点击释放" : "")}
-    title={label + "\n" + unit.spec.normalAttack.name + " · " + unit.spec.bondText + (ready ? "\n点击释放羁绊技" : "")}
+    title={label + "\n" + (role ? role.skillName + " · " + role.bondText + "\n接印 · " + role.relayText
+      : unit.spec.normalAttack.name + " · " + unit.spec.bondText) + (ready ? "\n点击释放羁绊技" : "")}
     onClick={() => {
       if (busy) return
+      if (onPick) { onPick(hero); return }
       if (!active) onSwitch(hero)
       else if (ready) onBond()
     }}>
@@ -124,19 +130,24 @@ function BossEmblem({ id }: { id: string }) {
   </svg>
 }
 
-function FoeCard({ enemy, armed, preparing, events, onClick }: {
-  enemy: Enemy; armed: boolean; preparing: boolean; events: readonly GameEvent[]; onClick: () => void
+function FoeCard({ enemy, armed, preparing, events, onClick, state }: {
+  enemy: Enemy; armed: boolean; preparing: boolean; events: readonly GameEvent[]; onClick: () => void; state: GameState
 }) {
   const down = enemy.hp <= 0
-  const intent = intentOf(enemy)
+  const trial = state.trial
+  const move = trial ? bossMove(state) : null
+  const hits = move?.hits.map((hit, index) => Math.max(0, hit - (index === 0 ? trial!.reduction : 0)))
+  const intent = !trial || down ? intentOf(enemy) : trial.interrupted ? { text: move!.name + "已打断", tone: "breach" }
+    : { text: move!.name + " · " + (move!.block ? move!.block + " 盾" : hits!.join("＋") + (move!.sweep ? " 全队" : "")),
+      tone: move!.block ? "buff" : "atk" }
   const targetable = armed && !down
   const face = useImpact<HTMLButtonElement>(events, "enemy", enemy.id)
   return <div className="boss-zone">
     <button type="button" ref={face} className={"boss-card foe" + (down ? " down" : "") + (targetable ? " targetable" : "") +
-      (preparing && !down && !enemy.stunned ? " preparing" + (intent.tone === "atk" ? " attack-motion" : "") : "")}
+      (preparing && !down && !enemy.stunned && !trial?.interrupted ? " preparing" + (intent.tone === "atk" ? " attack-motion" : "") : "")}
       disabled={!targetable} onClick={onClick}
       title={targetable ? "选择此目标" : enemy.name}
-      aria-label={`${enemy.name}，生命 ${enemy.hp}/${enemy.maxHp}，${intent.text}，破绽 ${enemy.breach} 层`}>
+      aria-label={`${enemy.name}，生命 ${enemy.hp}/${enemy.maxHp}，${intent.text}，${trial ? "架势 " + trial.stance : "破绽 " + enemy.breach + " 层"}`}>
       <span className="boss-emblem" aria-hidden="true"><BossEmblem id={enemy.id} /></span>
       <span className="boss-caption">
         <strong>{enemy.name}</strong>
@@ -146,29 +157,36 @@ function FoeCard({ enemy, armed, preparing, events, onClick }: {
     </button>
     <dl className="boss-status">
       <div><dt>行动预告</dt><dd className={"tone-" + intent.tone}>{intent.text}</dd></div>
-      <div><dt>破绽</dt><dd>{enemy.breach} 层</dd></div>
+      {trial ? <>
+        <div><dt>第 {trial.phase} 阶段{trial.phase === 1 && enemy.hp <= 18 && !down ? " · 下轮转阶段" : ""}</dt>
+          <dd>{trial.stance ? "架势 " + trial.stance : "护盾 " + (enemy.block ?? 0)}</dd></div>
+      </> : <div><dt>破绽</dt><dd>{enemy.breach} 层</dd></div>}
     </dl>
   </div>
 }
 
-export function Battlefield({ state, events, armed, busy, preparing, onEnemyClick, onSwitch, onBond, latest }: {
+export function Battlefield({ state, events, armed, busy, preparing, onEnemyClick, onSwitch, onBond, onHeroClick, allyTargets, latest }: {
   state: GameState; events: readonly GameEvent[]; armed: boolean; busy: boolean; preparing: boolean;
   onEnemyClick: (index: number) => void; onSwitch: (hero: Hero) => void; onBond: () => void; latest: string
+  onHeroClick?: (hero: Hero) => void; allyTargets: Hero[]
 }) {
   const action = preparing && state.enemies.find(enemy => enemy.hp > 0 && !enemy.stunned)
   return <div className="arena">
     <section className={"lane enemy" + (state.enemies.length === 1 ? "" : " enemy-multiple")} aria-label="敌方">
-      {state.enemies.map((enemy, index) => <FoeCard key={enemy.id} enemy={enemy}
+      {state.enemies.map((enemy, index) => <FoeCard key={enemy.id} enemy={enemy} state={state}
         armed={armed && !busy} preparing={preparing} events={events} onClick={() => onEnemyClick(index)} />)}
     </section>
     <div className="centerline">
       <div key={state.round} className="round-stamp" aria-live="polite"><span>回合</span><b>{String(state.round).padStart(2, "0")}</b></div>
       <span className="turn-action" role="status">{action ? action.name + (intentOf(action).tone === "atk" ? "出手" : "行动") : ""}</span>
       <span className="sr-only" aria-live="polite">{latest}</span>
+      {state.trial && <span className="trial-mark" aria-live="polite">{state.trial.relayed ? "本回合已接印"
+        : state.trial.mark ? state.player.units[state.trial.mark].spec.name + "留印" : "印槽空"}
+        <small>{state.trial.freeSwitchUsed ? "再换位 1 费" : "首次换位免费"}</small></span>}
     </div>
     <section className="lane player" aria-label="我方小队">
       {HERO_ORDER.map(hero => <HeroCard key={hero} state={state} hero={hero} busy={busy} events={events}
-        onSwitch={onSwitch} onBond={onBond} />)}
+        onSwitch={onSwitch} onBond={onBond} onPick={onHeroClick} targetable={allyTargets.includes(hero)} />)}
     </section>
   </div>
 }

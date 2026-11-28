@@ -4,12 +4,12 @@ function center(rect: DOMRect): Point {
   return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
 }
 
+// 发牌与抽牌是核心战斗反馈，即使系统开启“减少动态效果”也照常播放。
 export function playOpeningDeal(board: HTMLElement, done: () => void) {
   const deck = board.querySelector<HTMLElement>(".deck")
   const back = deck?.querySelector(".deck-face")
   const cards = [...board.querySelectorAll<HTMLButtonElement>(".hand-card")]
-  if (!deck || !back || !cards.length || !deck.offsetWidth ||
-    matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (!deck || !back || !cards.length || !deck.offsetWidth) {
     done()
     return
   }
@@ -50,15 +50,18 @@ export function playOpeningDeal(board: HTMLElement, done: () => void) {
 
   const animations: Animation[] = []
   let disposed = false
+  const deadline = window.setTimeout(finish, (cards.length - 1) * 112 + 365 + hold + glideDuration + 250)
   const dispose = () => {
     if (disposed) return
     disposed = true
+    window.clearTimeout(deadline)
     window.removeEventListener("resize", finish)
     window.removeEventListener("scroll", finish)
     overlay.remove()
     for (const animation of animations) animation.cancel()
   }
   function finish() {
+    if (disposed) return
     dispose()
     done()
   }
@@ -135,54 +138,79 @@ export function playOpeningDeal(board: HTMLElement, done: () => void) {
   return dispose
 }
 
-// 后续回合与抽卡牌：把新手牌从左侧牌堆抽出，落回收起的牌列里。
+// 后续回合与抽卡牌：牌从牌堆飞出，在中间展示片刻后再滑入收起的牌列。
 export function playDrawFlights(board: HTMLElement, targets: readonly HTMLElement[], done: () => void) {
   const deck = board.querySelector<HTMLElement>(".deck")
   const back = deck?.querySelector(".deck-face")
-  if (!deck || !back || targets.length === 0 || !deck.offsetWidth ||
-    matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (!deck || !back || targets.length === 0 || !deck.offsetWidth) {
     done()
     return () => {}
   }
 
+  const boardBounds = board.getBoundingClientRect()
   const deckBounds = deck.getBoundingClientRect()
   const start = center(deckBounds)
+  const compact = boardBounds.width < 650
+  const gap = compact ? 7 : 15
+  const gutter = compact ? 14 : 44
+  const displayWidth = Math.min(compact ? 68 : 140,
+    (boardBounds.width - gutter * 2 - gap * (targets.length - 1)) / targets.length)
+  const stageX = boardBounds.left + boardBounds.width / 2
+  const stageY = Math.min(boardBounds.top + boardBounds.height * .45, innerHeight * .53)
+  const hold = 950
+  const glideDuration = 400
+
   const overlay = document.createElement("div")
   overlay.className = "opening-deal"
   overlay.setAttribute("aria-hidden", "true")
   overlay.inert = true
+  const shade = document.createElement("div")
+  shade.className = "opening-deal-shade"
+  Object.assign(shade.style, {
+    left: boardBounds.left + "px", top: boardBounds.top + "px",
+    width: boardBounds.width + "px", height: boardBounds.height + "px",
+  })
+  const label = document.createElement("div")
+  label.className = "opening-deal-label"
+  label.textContent = "抽牌 ×" + targets.length
+  label.style.left = stageX + "px"
+  label.style.top = Math.max(boardBounds.top + 15, stageY - displayWidth * .7 - 41) + "px"
   const flightLayer = document.createElement("div")
   flightLayer.className = "opening-deal-flights"
   const handEdge = board.querySelector(".handarea")?.getBoundingClientRect().bottom ?? deckBounds.bottom
   flightLayer.style.clipPath = `inset(0 0 ${Math.max(0, innerHeight - handEdge)}px)`
-  overlay.append(flightLayer)
+  overlay.append(shade, label, flightLayer)
   document.body.append(overlay)
 
   const animations: Animation[] = []
   let disposed = false
+  const deadline = window.setTimeout(finish, (targets.length - 1) * 150 + 800 + hold + glideDuration + 250)
   const dispose = () => {
     if (disposed) return
     disposed = true
+    window.clearTimeout(deadline)
     window.removeEventListener("resize", finish)
     window.removeEventListener("scroll", finish)
     overlay.remove()
     for (const animation of animations) animation.cancel()
   }
   function finish() {
+    if (disposed) return
     dispose()
     done()
   }
   window.addEventListener("resize", finish)
   window.addEventListener("scroll", finish, { passive: true })
 
-  const arrivals: Promise<Animation>[] = []
-  targets.forEach((card, index) => {
+  const flights = targets.flatMap((card, index) => {
     const width = card.offsetWidth
     const height = card.offsetHeight
-    if (!width || !height) return
-    const destination = center(card.getBoundingClientRect())
-    const tilt = Number.parseFloat(card.style.getPropertyValue("--fan")) || 0
+    if (!width || !height) return []
+    const order = index - (targets.length - 1) / 2
+    const stage = { x: stageX + order * (displayWidth + gap), y: stageY }
+    const lift = { x: start.x + (stage.x - start.x) * .48, y: start.y + (stage.y - start.y) * .52 - 20 }
     const deckScale = Math.min(deckBounds.width / width, deckBounds.height / height)
+    const stageScale = displayWidth / width
     const pose = (point: Point, angle: number, scale = 1) =>
       `translate(${point.x - width / 2}px, ${point.y - height / 2}px) rotate(${angle}deg) scale(${scale})`
 
@@ -203,24 +231,48 @@ export function playDrawFlights(board: HTMLElement, targets: readonly HTMLElemen
     flightLayer.append(flight)
 
     const timing: KeyframeAnimationOptions = {
-      delay: index * 90, duration: 420, easing: "cubic-bezier(.22,.64,.31,1)", fill: "both",
+      delay: index * 150, duration: 800, easing: "cubic-bezier(.22,.64,.31,1)", fill: "both",
     }
-    const lift = { x: start.x + (destination.x - start.x) * .42, y: start.y + (destination.y - start.y) * .46 - 38 }
+    const staged = pose(stage, 0, stageScale)
     const launched = flight.animate([
       { transform: pose(start, -6, deckScale), opacity: 0 },
-      { transform: pose(lift, -11, .92), opacity: 1, offset: .46 },
-      { transform: pose(destination, tilt), opacity: 1 },
+      { transform: pose(lift, -12, (deckScale + stageScale) / 2), opacity: 1, offset: .34 },
+      { transform: staged, opacity: 1 },
     ], timing)
     const turned = flip.animate([
       { transform: "rotateY(180deg)" },
-      { transform: "rotateY(180deg)", offset: .2 },
+      { transform: "rotateY(180deg)", offset: .65 },
+      { transform: "rotateY(0deg)", offset: .98 },
       { transform: "rotateY(0deg)" },
     ], timing)
     animations.push(launched, turned)
-    arrivals.push(launched.finished)
+    return [{ card, flight, launched, staged, width, height }]
   })
+  if (!flights.length) {
+    finish()
+    return dispose
+  }
 
-  void Promise.allSettled(arrivals).then(() => {
+  void Promise.allSettled(flights.map(({ launched }) => launched.finished)).then(async () => {
+    if (disposed) return
+    const heading = label.animate([
+      { opacity: 0 }, { opacity: 1, offset: .18 }, { opacity: 1, offset: .89 }, { opacity: 0 },
+    ], { duration: hold + 120, fill: "both" })
+    const dim = shade.animate([
+      { opacity: 0 }, { opacity: 1, offset: .14 },
+      { opacity: 1, offset: hold / (hold + glideDuration) }, { opacity: 0 },
+    ], { duration: hold + glideDuration, fill: "both" })
+    animations.push(heading, dim)
+    const arriving = flights.map(({ card, flight, staged, width, height }) => {
+      const destination = center(card.getBoundingClientRect())
+      const tilt = Number.parseFloat(card.style.getPropertyValue("--fan")) || 0
+      const finalPose = `translate(${destination.x - width / 2}px, ${destination.y - height / 2}px) rotate(${tilt}deg)`
+      const glide = flight.animate([{ transform: staged }, { transform: finalPose }],
+        { delay: hold, duration: glideDuration, easing: "cubic-bezier(.38,.02,.25,1)", fill: "both" })
+      animations.push(glide)
+      return glide.finished
+    })
+    await Promise.allSettled(arriving)
     if (!disposed) finish()
   })
   return dispose

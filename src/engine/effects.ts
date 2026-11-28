@@ -1,4 +1,5 @@
 import { HERO_ORDER } from "../cards/roster"
+import { TRIAL_CARDS } from "../cards/trial"
 import type { Attack, Combatant, Enemy, GameEvent, GameState, Hero, TargetRef } from "./types"
 
 export function combatantOf(state: GameState, ref: TargetRef): Combatant {
@@ -61,14 +62,35 @@ export function dealDamage(state: GameState, target: TargetRef, amount: number, 
       events.push({ type: "blocked", target, value: blocked })
       damage -= blocked
     }
+  } else {
+    const enemy = state.enemies.find(entry => entry.id === target.id)
+    const blocked = Math.min(enemy?.block ?? 0, damage)
+    if (enemy && blocked > 0) {
+      enemy.block = (enemy.block ?? 0) - blocked
+      damage -= blocked
+      events.push({ type: "blocked", target, value: blocked })
+    }
   }
 
+  return loseLife(state, target, damage, events)
+}
+
+export function loseLife(state: GameState, target: TargetRef, damage: number, events: GameEvent[]) {
+  const victim = combatantOf(state, target)
+  if (victim.hp <= 0) return 0
   const actual = Math.min(victim.hp, damage)
   victim.hp -= actual
   events.push({ type: "damaged", target, value: actual })
   if (victim.hp === 0) {
     events.push({ type: "defeated", target })
     checkDefeat(state, target, events)
+    if (state.trial && target.side === "player") {
+      const owner = state.player.units[target.hero].spec.bondId
+      state.trial.knownTop = state.player.deck.slice(0, state.trial.knownTop).filter(id => TRIAL_CARDS[id]?.owner !== owner).length
+      for (const pile of ["hand", "deck", "discard"] as const) {
+        state.player[pile] = state.player[pile].filter(id => TRIAL_CARDS[id]?.owner !== owner)
+      }
+    }
   }
   return actual
 }

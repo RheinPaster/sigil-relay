@@ -67,6 +67,34 @@ export type Enemy = Combatant & {
   stunned: boolean
   intents: readonly Intent[]
   cursor: number
+  block?: number
+}
+
+export type TrialAim = "enemy" | "ally" | "other" | "self"
+export type CardFamily = "move" | "tactic"
+export type PendingPlay = { id: string; payer: Hero; relay: boolean; target?: Hero }
+export type TrialChoice =
+  | { kind: "mulligan" }
+  | { kind: "top"; count: number; take: boolean; play?: PendingPlay }
+  | { kind: "bet"; play: PendingPlay; revealed: number }
+  | { kind: "store"; to: "top" | "bottom" }
+  | { kind: "retrieve" }
+
+export type TrialState = {
+  phase: 1 | 2
+  stance: number
+  interrupted: boolean
+  reduction: number
+  mark: Hero | null
+  relayed: boolean
+  paid: Hero[]
+  freeSwitchUsed: boolean
+  focused: boolean
+  prepared: boolean
+  bondUsed: boolean
+  knownTop: number
+  choice: TrialChoice | null
+  harder: boolean
 }
 
 export type GameState = {
@@ -76,15 +104,22 @@ export type GameState = {
   phase: { kind: "turn" } | { kind: "finished"; winner: Side }
   player: PlayerState
   enemies: Enemy[]
+  trial?: TrialState
 }
 
 export type Action =
-  | { type: "play"; card: string; target?: number }
-  | { type: "bond"; target?: number }
+  | { type: "play"; card: string; target?: number; ally?: Hero }
+  | { type: "bond"; target?: number; ally?: Hero }
   | { type: "switch"; to: Hero }
   | { type: "end" }
 
+export type TrialAction = Action
+  | { type: "prepare"; card: string }
+  | { type: "choose"; indexes: number[] }
+  | { type: "wager"; guess: CardFamily | null }
+
 export type Reason = "finished" | "noAP" | "notInHand" | "invalidTarget" | "noTarget" | "bondNotReady"
+  | "wrongOwner" | "oncePerRound" | "pendingChoice" | "noCards"
 export type TargetRef = { side: "player"; hero: Hero } | { side: "enemy"; id: string }
 
 export type GameEvent =
@@ -107,6 +142,7 @@ export type GameEvent =
   | { type: "activeChanged"; to: Hero }
   | { type: "switched"; to: Hero }
   | { type: "enemyActed"; name: string; text: string }
+  | { type: "combatNote"; text: string }
   | { type: "gameOver"; winner: Side }
 
 export type Result = { state: GameState; events: readonly GameEvent[] }

@@ -2,6 +2,10 @@ import type { GameEvent, GameState } from "./types"
 
 export const HAND_LIMIT = 8
 
+export function handLimit(state: GameState) {
+  return state.trial ? 7 : HAND_LIMIT
+}
+
 export function drawMatching(state: GameState, matches: (id: string) => boolean, events: GameEvent[]) {
   const { hand, deck, discard } = state.player
   if (hand.length >= HAND_LIMIT) {
@@ -28,12 +32,13 @@ export function shuffleDeck(state: GameState, input: readonly string[]) {
     ;[cards[end], cards[index]] = [cards[index], cards[end]]
   }
   state.player.deck = cards
+  if (state.trial) state.trial.knownTop = 0
 }
 
 export function draw(state: GameState, count: number, events: GameEvent[]) {
   const player = state.player
   for (let i = 0; i < count; i++) {
-    if (player.hand.length >= HAND_LIMIT) {
+    if (player.hand.length >= handLimit(state)) {
       events.push({ type: "drawSkipped", why: "full" })
       continue
     }
@@ -48,6 +53,7 @@ export function draw(state: GameState, count: number, events: GameEvent[]) {
       events.push({ type: "drawSkipped", why: "empty" })
       continue
     }
+    if (state.trial) state.trial.knownTop = Math.max(0, state.trial.knownTop - 1)
     player.hand.push(card)
     events.push({ type: "drawn", card })
   }

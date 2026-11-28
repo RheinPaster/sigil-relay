@@ -22,15 +22,19 @@ function setAP(state: GameState, value: number, events: GameEvent[]) {
   if (before !== after) events.push({ type: "apChanged", before, after })
 }
 
-export function createGame(seed: number, lineup: Readonly<Record<Hero, HeroSpec>> = HEROES): Result {
-  const state: GameState = {
+export function createGameState(seed: number, lineup: Readonly<Record<Hero, HeroSpec>>, enemies = createEnemies()): GameState {
+  return {
     round: 1, rng: seed >>> 0, deckRng: seed >>> 0, phase: { kind: "turn" },
     player: {
       active: "甲", units: { 甲: newUnit(lineup.甲), 乙: newUnit(lineup.乙), 丙: newUnit(lineup.丙) },
       ap: AP_PER_TURN, hand: [], deck: [], discard: [],
     },
-    enemies: createEnemies(),
+    enemies,
   }
+}
+
+export function createGame(seed: number, lineup: Readonly<Record<Hero, HeroSpec>> = HEROES): Result {
+  const state = createGameState(seed, lineup)
   const events: GameEvent[] = [{ type: "turnStarted", round: 1 }]
   shuffleDeck(state, DECK)
   draw(state, START_HAND, events)

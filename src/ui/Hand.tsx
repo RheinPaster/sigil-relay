@@ -1,14 +1,22 @@
 import { useEffect, useRef, useState } from "react"
 import type { CSSProperties } from "react"
-import { handArt } from "../assets/visuals"
-import { HAND_LIMIT } from "../engine/deck"
-import type { handStatus } from "../engine/game"
-import type { GameState } from "../engine/types"
-import { cardText, reasonText } from "./presentation"
+import { handLimit } from "../engine/deck"
+import type { GameState, Reason } from "../engine/types"
+import { reasonText } from "./presentation"
 
-export function Hand({ state, status, drawing, opening, busy, armed, play }: {
-  state: GameState; status: ReturnType<typeof handStatus>; drawing: number;
-  opening: boolean; busy: boolean; armed: string | null; play: (cardId: string) => void
+export type HandEntry = {
+  card: string
+  display: { name: string; cost: number; aim: string }
+  reason: Reason | null
+  playable: boolean
+  text: string
+  owner?: string
+  art?: string
+}
+
+export function Hand({ state, status, drawing, opening, busy, armed, play, preparing, guidance }: {
+  state: GameState; status: HandEntry[]; drawing: number; preparing?: boolean;
+  opening: boolean; busy: boolean; armed: string | null; play: (cardId: string) => void; guidance?: string
 }) {
   const player = state.player
   const [inspecting, setInspecting] = useState<string | null>(null)
@@ -30,29 +38,31 @@ export function Hand({ state, status, drawing, opening, busy, armed, play }: {
     data-touch-open={touchOpen} data-empty={status.length === 0}
     style={{ "--hand-count": Math.max(status.length, 1) } as CSSProperties}>
     <div className="hand-meta">
-      <span>手牌 <b>{player.hand.length}</b>/{HAND_LIMIT}</span>
+      <span>手牌 <b>{player.hand.length}</b>/{handLimit(state)}</span>
       <span className="compact-deck">牌库 {player.deck.length} · 弃牌 {player.discard.length}</span>
-      {inspected && <span className="hand-description">{inspected.display.name} · {reasonText(inspected.reason) || cardText(inspected.display, inspected.damage)}</span>}
+      {inspected ? <span className="hand-description">{inspected.display.name} · {inspected.text}</span>
+        : guidance && <span className="hand-description">{guidance}</span>}
     </div>
     <div className="hand" id="battle-hand">
       {status.map((info, index) => {
         const { card: id, display: card } = info
         const why = reasonText(info.reason)
-        const description = cardText(card, info.damage)
+        const description = info.text
         const awaiting = drawing > 0 && index >= status.length - drawing
-        const art = handArt[id]
+        const art = info.art
         return <button key={id + ":" + index}
-          className={"hand-card card" + (info.playable ? "" : " off") + (awaiting ? " awaiting" : "")}
+          className={"hand-card card" + (info.playable || preparing ? "" : " off") + (awaiting ? " awaiting" : "")}
           style={{ "--fan": (index - (status.length - 1) / 2) * 2.6 + "deg" } as CSSProperties}
-          disabled={!info.playable || busy}
+          disabled={!info.playable && !preparing || busy}
           aria-pressed={armed === id}
           title={why || description}
-          aria-label={card.name + "，行动点 " + card.cost + "，" + (why || description)}
+          aria-label={card.name + "，行动点 " + card.cost + "，" + (info.owner ? info.owner + "专属，" : "") + (why || description)}
           onFocus={() => setInspecting(id)} onBlur={() => setInspecting(null)}
           onMouseEnter={() => setInspecting(id)} onMouseLeave={() => setInspecting(null)}
           onClick={() => play(id)}>
           {art && <img className="hand-art" src={art} alt="" draggable={false} />}
           <span className="cost" title={"行动点 " + card.cost}>{card.cost}</span>
+          {info.owner && <span className="card-owner">{info.owner}</span>}
           <b>{card.name}</b>
         </button>
       })}
