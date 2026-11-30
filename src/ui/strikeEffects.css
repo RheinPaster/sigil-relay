@@ -1,0 +1,28 @@
+.strike-effect {
+  position: fixed; z-index: 22; pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+.strike-vignette {
+  position: fixed; inset: 0; z-index: 19; pointer-events: none;
+  background: radial-gradient(ellipse at var(--strike-x) var(--strike-y),
+    transparent 9%, #0e09175c 46%, #07050caa 100%);
+  animation: strike-exposure .36s ease-out both;
+}
+@keyframes strike-exposure {
+  0% { opacity: .05; }
+  11% { opacity: .82; }
+  32% { opacity: .56; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-deck-choice] .trial-card-list > .hand-card {
+    animation: reveal-choice-card .28s cubic-bezier(.22,.63,.28,1) both;
+  }
+  [data-deck-choice] .trial-card-list > .hand-card:nth-child(2) { animation-delay: .045s; }
+  [data-deck-choice] .trial-card-list > .hand-card:nth-child(n+3) { animation-delay: .09s; }
+}
+@keyframes reveal-choice-card {
+  from { opacity: .22; translate: 0 16px; }
+  to { opacity: 1; translate: 0 0; }
+}

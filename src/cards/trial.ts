@@ -41,6 +41,13 @@ const entries: TrialCard[] = [
   {"id":"S08","name":"王令","cost":1,"family":"move","aim":"enemy","type":"减伤","text":"打 2。若此击未击倒目标，对当前预告中的敌招施加减伤 2。","owner":"king"},
 ]
 export const TRIAL_CARDS: Readonly<Record<string, TrialCard>> = Object.fromEntries(entries.map(card => [card.id, card]))
+export const TRIAL_SPECIALTIES = Object.fromEntries(entries.flatMap(card => card.owner ? [[card.owner, card]] : [])) as Record<Role, TrialCard>
+
+export type TrialLineup = readonly [Role, Role, Role]
+
+export function isTrialLineup(roles: readonly Role[]): roles is TrialLineup {
+  return roles.length === 3 && new Set(roles).size === 3 && roles.every(role => Object.hasOwn(TRIAL_SPECIALTIES, role))
+}
 
 type TrialRole = HeroSpec & { relayText: string; skillName: string }
 const roles = [
@@ -62,6 +69,6 @@ export const PRESETS = [
   {"id":"counter","name":"截招队","heroes":["senos","novelle","seranya"],"deck":["C01","C01","C04","C04","C06","C07","C07","C08","C10","C12","C13","C15","S01","S01","S02","S02","S05","S05"],"description":"诺薇尔或压制负责打断。塞雷娅护住被锁定的队员，塞诺斯留炽拳终结。"},
   {"id":"gamble","name":"押注队","heroes":["andrei","kaz","king"],"deck":["C01","C01","C04","C04","C05","C07","C09","C10","C12","C12","C16","C16","S03","S03","S06","S06","S08","S08"],"description":"藏码安排可控赌局。卡兹拆盾，金调整手牌。用压制与铁壁应付蓄力重招。"},
   {"id":"guard","name":"反击队","heroes":["cahir","seranya","joseph"],"deck":["C01","C02","C03","C04","C05","C05","C07","C11","C14","C14","C15","C16","S04","S04","S05","S05","S07","S07"],"description":"约瑟夫先挡，塞雷娅稳住全队血线。卡希尔接印收掉半血目标。"},
-] as const satisfies readonly { id: string; name: string; heroes: readonly [Role, Role, Role]; deck: readonly string[]; description: string }[]
+] as const satisfies readonly { id: string; name: string; heroes: TrialLineup; deck: readonly string[]; description: string }[]
 
 export type PresetId = typeof PRESETS[number]["id"]

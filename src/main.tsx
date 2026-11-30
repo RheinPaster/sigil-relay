@@ -1,4 +1,4 @@
-import { StrictMode, useReducer } from "react"
+import { StrictMode, useReducer, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { applyAction, createGame } from "./engine/game"
 import type { Action, GameEvent, GameState } from "./engine/types"
@@ -7,6 +7,7 @@ import { applyTrialAction, createTrial } from "./engine/trial"
 import type { TrialOptions } from "./engine/trial"
 import { App } from "./ui/App"
 import { TrialLobby } from "./ui/TrialSetup"
+import { useBattleMusic } from "./ui/useBattleMusic"
 import { logBatch } from "./ui/presentation"
 import type { LogLine } from "./ui/presentation"
 
@@ -39,12 +40,20 @@ const classic = new URLSearchParams(location.search).get("mode") === "classic"
 function Game() {
   const [session, send] = useReducer(reduce, initialSeed, seed => classic ? start(seed) : null)
   const [seed, setSeed] = useReducer((_previous: number, value: number) => value, initialSeed)
-  if (!session) return <TrialLobby start={options => send({ kind: "start", seed, options })} />
+  const [lastTeam, setLastTeam] = useState<TrialOptions>()
+  const phase = session?.state.phase.kind === "turn" ? session.state.trial?.phase ?? null : null
+  const music = useBattleMusic(phase)
+  if (!session) return <TrialLobby initialTeam={lastTeam} start={options => {
+    if (!options.lesson) setLastTeam(options)
+    music.unlock()
+    send({ kind: "start", seed, options })
+  }} />
   return <App state={session.state} lines={session.lines} events={session.events}
     dispatch={action => send({ kind: "act", action })}
-    seed={session.seed} lesson={session.options?.lesson}
+    seed={session.seed} lesson={session.options?.lesson} music={session.state.trial ? music : undefined}
     lobby={session.options ? () => send({ kind: "lobby" }) : undefined}
     restart={(reroll = false) => {
+      if (session.options) music.unlock()
       const next = session.options ? reroll ? newSeed() : session.seed : fixedSeed ?? newSeed()
       setSeed(next)
       send({ kind: "start", seed: next, options: session.options })

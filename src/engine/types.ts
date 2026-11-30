@@ -75,9 +75,9 @@ export type CardFamily = "move" | "tactic"
 export type PendingPlay = { id: string; payer: Hero; relay: boolean; target?: Hero }
 export type TrialChoice =
   | { kind: "mulligan" }
-  | { kind: "top"; count: number; take: boolean; play?: PendingPlay }
+  | { kind: "top"; count: number; take: boolean; play?: PendingPlay; source?: "C12" }
   | { kind: "bet"; play: PendingPlay; revealed: number }
-  | { kind: "store"; to: "top" | "bottom" }
+  | { kind: "store"; to: "top" | "bottom"; source?: "C16" }
   | { kind: "retrieve" }
 
 export type TrialState = {
@@ -125,8 +125,9 @@ export type TargetRef = { side: "player"; hero: Hero } | { side: "enemy"; id: st
 export type GameEvent =
   | { type: "turnStarted"; round: number }
   | { type: "played"; card: string; name: string }
+  | { type: "cardResolved"; card: string; targets: TargetRef[]; enhanced?: boolean; shield?: Hero; specialtyCaster?: Hero }
   | { type: "bondChanged"; hero: Hero; value: Unit["bond"] }
-  | { type: "bondUsed"; hero: Hero }
+  | { type: "bondUsed"; hero: Hero; shieldBroken?: number }
   | { type: "stunned"; target: TargetRef }
   | { type: "breachChanged"; target: TargetRef; value: number }
   | { type: "blockChanged"; hero: Hero; value: number }

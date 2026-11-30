@@ -1,5 +1,5 @@
-import { PRESETS, TRIAL_CARDS, TRIAL_HEROES } from "../cards/trial"
-import type { PresetId, TrialCard } from "../cards/trial"
+import { isTrialLineup, PRESETS, TRIAL_CARDS, TRIAL_HEROES, TRIAL_SPECIALTIES } from "../cards/trial"
+import type { PresetId, TrialCard, TrialLineup } from "../cards/trial"
 import { HERO_ORDER } from "../cards/roster"
 import { draw, handLimit, shuffleDeck } from "./deck"
 import { dealDamage, enemyRef, healCombatant, loseLife, setBlock } from "./effects"
@@ -9,23 +9,29 @@ import type { CardFamily, GameEvent, GameState, Hero, PendingPlay, Reason, Resul
 export const TRIAL_AP = 3
 export const TRIAL_AP_LIMIT = 4
 export const ROUND_LIMIT = 10
+export const TRIAL_BOSS = { id: "jinlin", name: "烬鳞" } as const
+export const TRIAL_PHASE_TWO_HP = 18
 
-export type TrialOptions = { preset: PresetId; active: Hero; harder: boolean; lesson: boolean }
+export type TrialOptions = { preset: PresetId; lineup?: TrialLineup; active: Hero; harder: boolean; lesson: boolean }
 type TrialGame = GameState & { trial: TrialState }
 
 const normalMoves = [
-  [{ name: "试拳", hits: [4], stance: 0 }, { name: "重锤", hits: [9], stance: 4 }, { name: "抱架", hits: [], stance: 0, block: 5 }],
-  [{ name: "连打", hits: [3, 3], stance: 0 }, { name: "裂地锤", hits: [10], stance: 4 }, { name: "横扫", hits: [3], stance: 0, sweep: true }],
+  [{ name: "龙爪", hits: [4], stance: 0 }, { name: "蓄炎吐息", hits: [9], stance: 4 }, { name: "鳞甲护身", hits: [], stance: 0, block: 5 }],
+  [{ name: "双爪连击", hits: [3, 3], stance: 0 }, { name: "裂地龙息", hits: [10], stance: 4 }, { name: "焰尾横扫", hits: [3], stance: 0, sweep: true }],
 ] satisfies readonly BossMove[][]
 const harderMoves = [
-  [{ name: "试拳", hits: [5], stance: 0 }, { name: "重锤", hits: [10], stance: 4 }, { name: "抱架", hits: [], stance: 0, block: 5 }],
-  [{ name: "连打", hits: [4, 4], stance: 0 }, { name: "裂地锤", hits: [11], stance: 4 }, { name: "横扫", hits: [3], stance: 0, sweep: true }],
+  [{ name: "龙爪", hits: [5], stance: 0 }, { name: "蓄炎吐息", hits: [10], stance: 4 }, { name: "鳞甲护身", hits: [], stance: 0, block: 5 }],
+  [{ name: "双爪连击", hits: [4, 4], stance: 0 }, { name: "裂地龙息", hits: [11], stance: 4 }, { name: "焰尾横扫", hits: [3], stance: 0, sweep: true }],
 ] satisfies readonly BossMove[][]
-type BossMove = { name: string; hits: number[]; stance: number; block?: number; sweep?: boolean }
+export type BossMove = { name: string; hits: number[]; stance: number; block?: number; sweep?: boolean }
+
+export function bossMovePatterns(harder: boolean): readonly (readonly BossMove[])[] {
+  return harder ? harderMoves : normalMoves
+}
 
 export function bossMove(state: GameState): BossMove {
   const trial = state.trial!
-  const pattern = (trial.harder ? harderMoves : normalMoves)[trial.phase - 1]
+  const pattern = bossMovePatterns(trial.harder)[trial.phase - 1]
   return pattern[state.enemies[0].cursor % pattern.length]
 }
 
@@ -33,9 +39,11 @@ const lessonOrder = ["S05", "C01", "C07", "C10", "S01", "S02", "C06", "S01", "C0
 
 export function createTrial(seed: number, options: TrialOptions): Result {
   const preset = PRESETS.find(entry => entry.id === (options.lesson ? "counter" : options.preset))!
-  const [a, b, c] = preset.heroes.map(id => TRIAL_HEROES[id])
+  const lineup = (!options.lesson && options.lineup) || preset.heroes
+  if (!isTrialLineup(lineup)) throw new Error("A trial lineup needs three different roles")
+  const [a, b, c] = lineup.map(id => TRIAL_HEROES[id])
   const state: TrialGame = Object.assign(createGameState(seed, { 甲: a, 乙: b, 丙: c }, [
-    { id: "quan", name: "乱拳", hp: 36, maxHp: 36, atk: 4, breach: 0, block: 0, stunned: false, intents: [{ kind: "attack" }], cursor: 0 },
+    { ...TRIAL_BOSS, hp: 36, maxHp: 36, atk: 4, breach: 0, block: 0, stunned: false, intents: [{ kind: "attack" }], cursor: 0 },
   ]), {
     trial: { phase: 1, stance: 0, interrupted: false, reduction: 0, mark: null, relayed: false, paid: [],
       freeSwitchUsed: false, focused: false, prepared: false, bondUsed: false, knownTop: 0,
@@ -48,7 +56,14 @@ export function createTrial(seed: number, options: TrialOptions): Result {
     const rest: string[] = [...preset.deck]
     for (const id of lessonOrder) rest.splice(rest.indexOf(id), 1)
     state.player.deck = [...lessonOrder, ...rest]
-  } else shuffleDeck(state, preset.deck)
+  } else {
+    const publicCards = preset.deck.filter(id => !TRIAL_CARDS[id].owner)
+    const specialties = lineup.flatMap(role => {
+      const { id } = TRIAL_SPECIALTIES[role]
+      return [id, id]
+    })
+    shuffleDeck(state, [...publicCards, ...specialties])
+  }
   draw(state, 5, events)
   return { state, events }
 }
@@ -82,7 +97,7 @@ function removeBossShield(state: TrialGame, limit: number, events: GameEvent[]) 
   const removed = Math.min(limit, boss.block ?? 0)
   if (removed > 0) {
     boss.block = (boss.block ?? 0) - removed
-    note(events, "拆除乱拳 " + removed + " 点护盾")
+    note(events, `拆除${boss.name} ${removed} 点护盾`)
   }
   return removed
 }
@@ -94,7 +109,7 @@ function cutStance(state: TrialGame, amount: number, events: GameEvent[]) {
   if (trial.stance === 0) {
     trial.interrupted = true
     note(events, "已打断" + bossMove(state).name)
-  } else note(events, "乱拳剩余 " + trial.stance + " 架势")
+  } else note(events, `${state.enemies[0].name}剩余 ${trial.stance} 架势`)
 }
 
 function availableTop(state: TrialGame, count: number, events: GameEvent[]) {
@@ -112,11 +127,11 @@ function availableTop(state: TrialGame, count: number, events: GameEvent[]) {
   return Math.min(count, player.deck.length)
 }
 
-function viewTop(state: TrialGame, count: number, take: boolean, events: GameEvent[], play?: PendingPlay) {
+function viewTop(state: TrialGame, count: number, take: boolean, events: GameEvent[], play?: PendingPlay, source?: "C12") {
   const n = availableTop(state, count, events)
   if (!n) return false
   state.trial.knownTop = Math.max(state.trial.knownTop, n)
-  state.trial.choice = { kind: "top", count: n, take, play }
+  state.trial.choice = { kind: "top", count: n, take, play, source }
   return true
 }
 
@@ -165,6 +180,7 @@ function resolvePlay(state: TrialGame, play: PendingPlay, events: GameEvent[], b
   const trial = state.trial
   const role = unit.spec.bondId
   const stance = trial.stance
+  const ap = state.player.ap
   const half = boss.hp * 2 <= boss.maxHp
   const preShield = boss.block ?? 0
   let removed = 0
@@ -175,7 +191,7 @@ function resolvePlay(state: TrialGame, play: PendingPlay, events: GameEvent[], b
   switch (id) {
     case "C01": hits = [unit.atk]; break
     case "C02": hits = Array(2).fill(Math.max(1, unit.atk - 1)); break
-    case "C03": removeBossShield(state, 3, events); hits = [Math.max(1, unit.atk - 1)]; break
+    case "C03": removed += removeBossShield(state, 3, events); hits = [Math.max(1, unit.atk - 1)]; break
     case "C04": hits = [2]; extraCut = 2; break
     case "C05": hits = [half ? 4 : 2]; break
     case "C06": hits = [unit.atk + 4]; break
@@ -184,13 +200,13 @@ function resolvePlay(state: TrialGame, play: PendingPlay, events: GameEvent[], b
     case "C09": addBlock(state, target, 9, events); break
     case "C10": healCombatant(state, heroRef(target), 3, events); break
     case "C11": for (const hero of HERO_ORDER) healCombatant(state, heroRef(hero), 2, events); break
-    case "C12": viewTop(state, 3, true, events); break
+    case "C12": viewTop(state, 3, true, events, undefined, "C12"); break
     case "C13": trial.focused = true; setAP(state, Math.min(TRIAL_AP_LIMIT, state.player.ap + 1), events); break
     case "C14": state.player.active = target; events.push({ type: "switched", to: target }); addBlock(state, target, 4, events); break
     case "C15": trial.reduction += 3; break
     case "C16":
       draw(state, 2, events)
-      if (state.player.hand.length) trial.choice = { kind: "store", to: "top" }
+      if (state.player.hand.length) trial.choice = { kind: "store", to: "top", source: "C16" }
       break
     case "S01": hits = [unit.atk + 5]; break
     case "S02": hits = [1, 1]; extraCut = 2; break
@@ -233,8 +249,20 @@ function resolvePlay(state: TrialGame, play: PendingPlay, events: GameEvent[], b
     if (bet === "lost") loseLife(state, heroRef(payer), 2, events)
   }
   if (!card.exhaust && (!card.owner || unit.hp > 0)) state.player.discard.push(id)
-  if (trial.phase === 1 && boss.hp > 0 && boss.hp <= 18 && !half) {
-    note(events, "乱拳即将进入第二阶段")
+  if (!trial.choice || !("source" in trial.choice) || trial.choice.source !== id) {
+    const enhanced = ((id === "C05" || id === "S04") && half)
+      || ((id === "C03" || id === "S06") && removed > 0)
+      || ((id === "C04" || id === "S02") && stance > 0 && trial.interrupted)
+      || (id === "C13" && state.player.ap > ap)
+    const gainedShield = id === "S07" || (id === "S06" && removed >= 3) || (id === "S01" && boss.hp === 0 && stance > 0)
+    const targets = hits.length ? [enemyRef(boss)]
+      : id === "C11" ? HERO_ORDER.filter(hero => state.player.units[hero].hp > 0).map(heroRef)
+      : ["C12", "C13", "C15", "C16"].includes(id) ? [] : [heroRef(target)]
+    events.push({ type: "cardResolved", card: id, targets, enhanced, shield: gainedShield ? payer : undefined,
+      specialtyCaster: card.owner ? payer : undefined })
+  }
+  if (trial.phase === 1 && boss.hp > 0 && boss.hp <= TRIAL_PHASE_TWO_HP && !half) {
+    note(events, boss.name + "即将进入第二阶段")
   }
 }
 
@@ -244,7 +272,8 @@ function useBond(state: TrialGame, target: Hero | undefined, events: GameEvent[]
   const boss = state.enemies[0]
   setBond(state, hero, 0, events)
   state.trial.bondUsed = true
-  events.push({ type: "bondUsed", hero })
+  const cast: Extract<GameEvent, { type: "bondUsed" }> = { type: "bondUsed", hero }
+  events.push(cast)
   switch (bondId) {
     case "senos": dealDamage(state, enemyRef(boss), 6, events); break
     case "novelle": state.trial.reduction += 4; break
@@ -254,7 +283,13 @@ function useBond(state: TrialGame, target: Hero | undefined, events: GameEvent[]
       for (const ally of HERO_ORDER) healCombatant(state, heroRef(ally), 2, events)
       addBlock(state, hero, 2, events)
       break
-    case "kaz": removeBossShield(state, Infinity, events); dealDamage(state, enemyRef(boss), 3, events); cutStance(state, 1, events); break
+    case "kaz": {
+      const broken = removeBossShield(state, Infinity, events)
+      if (broken > 0) cast.shieldBroken = broken
+      dealDamage(state, enemyRef(boss), 3, events)
+      cutStance(state, 1, events)
+      break
+    }
     case "joseph":
       addBlock(state, target!, 7, events)
       state.player.active = target!
@@ -282,14 +317,14 @@ function endRound(state: TrialGame, events: GameEvent[]) {
   }
   for (const hero of HERO_ORDER) setBlock(state, hero, 0, events)
   if (state.round === ROUND_LIMIT) {
-    note(events, "未能在 " + ROUND_LIMIT + " 回合内击败乱拳")
+    note(events, `未能在 ${ROUND_LIMIT} 回合内击败${boss.name}`)
     state.phase = { kind: "finished", winner: "enemy" }
     return
   }
-  if (trial.phase === 1 && boss.hp <= 18) {
+  if (trial.phase === 1 && boss.hp <= TRIAL_PHASE_TWO_HP) {
     trial.phase = 2
     boss.cursor = 0
-    note(events, "乱拳进入第二阶段")
+    note(events, boss.name + "进入第二阶段")
   } else boss.cursor++
   state.round++
   trial.stance = bossMove(state).stance
@@ -320,6 +355,7 @@ function choose(state: TrialGame, choice: TrialChoice, indexes: number[], events
       player.deck.splice(0, choice.count, ...indexes.map(index => original[index]))
       if (choice.take) draw(state, 1, events)
       if (choice.play) readyPlay(state, choice.play, events)
+      if (choice.source) events.push({ type: "cardResolved", card: choice.source, targets: [] })
       return
     }
     case "retrieve": {
@@ -337,6 +373,7 @@ function choose(state: TrialGame, choice: TrialChoice, indexes: number[], events
       }
       else player.deck.push(id)
       note(events, "将「" + TRIAL_CARDS[id].name + "」放回牌堆" + (choice.to === "top" ? "顶" : "底"))
+      if (choice.source) events.push({ type: "cardResolved", card: choice.source, targets: [] })
       return
     }
   }

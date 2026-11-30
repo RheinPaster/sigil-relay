@@ -10,6 +10,8 @@ import kaz from "./hero-kaz.webp"
 import joseph from "./hero-joseph.webp"
 import king from "./hero-king.webp"
 import quan from "./boss-quan.webp"
+import jinlin from "./boss-jinlin.webp"
+import jinlinPhaseTwo from "./boss-jinlin-phase-two.webp"
 import attack from "./hand-attack.jpg"
 import guard from "./hand-guard.jpg"
 import focus from "./hand-focus.jpg"
@@ -49,7 +51,8 @@ export const portraits: Record<HeroSpec["bondId"], string> = {
   senos, novelle, andrei, seranya, cahir, kaz, joseph, king,
 }
 
-export const bossPortraits: Readonly<Partial<Record<string, string>>> = { quan }
+export const bossPortraits: Readonly<Partial<Record<string, string>>> = { quan, jinlin }
+export const bossPhaseTwoPortraits: Readonly<Partial<Record<string, string>>> = { jinlin: jinlinPhaseTwo }
 
 export const handArt: Readonly<Partial<Record<string, string>>> = {
   [NORMAL_ATTACK]: attack,
