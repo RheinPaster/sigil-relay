@@ -4,6 +4,8 @@ Vite + React + TypeScript 写成的单机卡牌游戏。从 8 名角色中挑 3 
 
 一局的核心是「留印 → 换人 → 接印」：前一棒打出的招式会留下印记，换一名队员接上，就能吃到该角色专属的接印强化；接力与出牌同时攒羁绊，攒满 4 点即可释放羁绊技。
 
+**在线试玩**：[he-yin-jinlin-wygmaz6v98c.qoder.zone](https://he-yin-jinlin-wygmaz6v98c.qoder.zone/)
+
 ## 启动
 
 需要 Node.js 22.12 或更高的 LTS 版本。在仓库目录运行：
