@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react"
 import type { CSSProperties } from "react"
-import { handLimit } from "../engine/deck"
 import type { GameState, Reason } from "../engine/types"
 import { reasonText } from "./presentation"
 
@@ -27,19 +26,17 @@ export function Hand({ state, status, drawing, opening, busy, armed, play, prepa
   }, [opening])
   useEffect(() => {
     if (!touchOpen) return
-    const closeOutside = (event: PointerEvent) => {
+    const closeOutside = (event: MouseEvent) => {
       if (event.target instanceof Node && !handArea.current?.contains(event.target)) setTouchOpen(false)
     }
-    document.addEventListener("pointerdown", closeOutside)
-    return () => document.removeEventListener("pointerdown", closeOutside)
+    document.addEventListener("click", closeOutside, true)
+    return () => document.removeEventListener("click", closeOutside, true)
   }, [touchOpen])
   const inspected = status.find(entry => entry.card === (armed ?? inspecting))
   return <section className="handarea" ref={handArea} aria-label="手牌" aria-busy={opening}
     data-touch-open={touchOpen} data-empty={status.length === 0}
     style={{ "--hand-count": Math.max(status.length, 1) } as CSSProperties}>
     <div className="hand-meta">
-      <span>手牌 <b>{player.hand.length}</b>/{handLimit(state)}</span>
-      <span className="compact-deck">牌库 {player.deck.length} · 弃牌 {player.discard.length}</span>
       {inspected ? <span className="hand-description">{inspected.display.name} · {inspected.text}</span>
         : guidance && <span className="hand-description">{guidance}</span>}
     </div>
@@ -70,6 +67,7 @@ export function Hand({ state, status, drawing, opening, busy, armed, play, prepa
     </div>
     {!touchOpen && !busy && status.length > 0 && <button type="button" className="hand-peek-toggle"
       aria-label="展开手牌" aria-controls="battle-hand" aria-expanded={false}
+      onPointerDown={event => { if (event.pointerType === "touch") setTouchOpen(true) }}
       onClick={() => setTouchOpen(true)} />}
   </section>
 }

@@ -182,28 +182,34 @@ export function App({ state, lines, events, dispatch, restart, seed, lobby, less
 
   const latest = lines.at(-1)?.text ?? "对战开始"
 
-  return <div className="app layout">
+  return <div className="app battle-screen">
     <CardDefinitions />
-    <header className="masthead">
-      <div className="wordmark"><i className="seal" aria-hidden="true" /><strong>合印</strong><span>{trial ? "三人讨伐" : "首领战"}</span></div>
-      <nav className="tools" aria-label="对战帮助">
-        {lobby && <button className="tool" onClick={lobby} disabled={busy || Boolean(choice)}>选队</button>}
-        <button className="tool" onClick={() => setOverlay("guide")}>玩法</button>
-        <button className="tool" onClick={() => setOverlay("log")}>战报</button>
-      </nav>
-    </header>
-
     <main className="board table" ref={board} aria-label="合印首领战">
       <div className="felt" aria-hidden="true" />
       <div className="engraving" aria-hidden="true" />
+      <header className="masthead battle-masthead">
+        <div className="wordmark"><i className="seal" aria-hidden="true" /><strong>合印</strong><span>{trial ? "三人讨伐" : "首领战"}</span></div>
+        <nav className="tools" aria-label="对战帮助">
+          {lobby && <button className="tool" onClick={lobby} disabled={busy || Boolean(choice)}>选队</button>}
+          <button className="tool" onClick={() => setOverlay("guide")}>玩法</button>
+          <button className="tool" onClick={() => setOverlay("log")}>战报</button>
+        </nav>
+      </header>
+      <button type="button" className="round-stamp end-turn"
+        disabled={finished || busy || Boolean(choice)} onClick={endTurn}
+        title={`第 ${state.round} 回合 · 点击结束回合`}
+        aria-label={`第 ${state.round} 回合，结束回合`}>
+        <span>回合</span><b key={state.round}>{String(state.round).padStart(2, "0")}</b>
+        <small>{finished ? "已结束" : preparing ? "结算中" : "结束回合"}</small>
+      </button>
       <aside className={"rail player-rail" + (drawing ? " drawing" : "")}>
         <b className="rail-heading">牌库</b>
         <div className="deck" aria-hidden="true"><span className="deck-face"><i className="seal" /></span></div>
-        <small aria-live="polite">剩余 <b>{player.deck.length}</b> · 弃牌 <b>{player.discard.length}</b></small>
+        <small className="hand-count" aria-live="polite">手牌 <b>{player.hand.length}</b></small>
         {trial && trial.knownTop > 0 && <small className="trial-known">已知牌顶 · {TRIAL_CARDS[player.deck[0]].name}</small>}
       </aside>
       <Battlefield state={state} events={events} armed={armed !== null && !friendly && !finished} busy={busy || Boolean(choice)} preparing={preparing} onEnemyClick={pickEnemy}
-        onSwitch={pickHero} onBond={pickBond} onHeroClick={trial ? pickHero : undefined} allyTargets={allyTargets} latest={latest} />
+        onHeroAction={pickHero} selectingAlly={Boolean(friendly)} allyTargets={allyTargets} latest={latest} />
 
       {finished ? <div className="result">
         <h2>{state.phase.kind === "finished" && state.phase.winner === "player" ? "我方胜利" : trial ? "讨伐失败" : "我方全灭"}</h2>
@@ -213,7 +219,7 @@ export function App({ state, lines, events, dispatch, restart, seed, lobby, less
           {trial && !lesson && <button className="ghost" onClick={() => { setArmed(null); restart(true) }}>换牌序</button>}
           <button className="ghost" onClick={() => setOverlay("log")}>查看战报</button>
         </div>
-      </div> : <aside className="command hud" aria-label="回合操作">
+      </div> : <aside className="command hud" aria-label="行动点与整备">
         <div className="ap" role="meter" aria-label="行动点" aria-valuemin={0} aria-valuemax={apLimit} aria-valuenow={player.ap}>
           <h2>行动点</h2>
           <p className="budget"><b>{player.ap}</b><small> / {apLimit}</small></p>
@@ -222,7 +228,6 @@ export function App({ state, lines, events, dispatch, restart, seed, lobby, less
         </div>
         {trial && <button className="tool prepare-action" disabled={!canPrepare} aria-pressed={discarding}
           onClick={() => { setArmed(null); setDiscarding(!discarding) }}>{trial.prepared ? "整备已用" : "整备"}</button>}
-        <button className="end-turn end" disabled={busy || Boolean(choice)} onClick={endTurn}>结束回合</button>
       </aside>}
 
       {(armed || discarding) && !finished && <div className="hint" role="status">
@@ -241,6 +246,7 @@ export function App({ state, lines, events, dispatch, restart, seed, lobby, less
       <TrialChoices key={choice.kind} state={state} choice={choice} dispatch={dispatch} />
     </Dialog>}
     {overlay === "guide" && <Dialog title="对战玩法" close={close}><div className="guide-copy">
+      <p>鼠标停在角色卡上可看左侧技能说明。点击角色卡可换人，选目标时点击对应队员。</p>
       {trial ? <>
         <p>三名角色共享 18 张牌。每回合 3 行动点，第一次主动换人免费。可以整备一次，弃 1 抽 1。专属牌需由对应角色出战。</p>
         <p>第一张招式留印，换另一个队员打出招式可接印，一回合最多接一次。出 1 费以上的首张牌和接印都能积累羁绊。满四格后点击出战角色释放。</p>
@@ -249,7 +255,7 @@ export function App({ state, lines, events, dispatch, restart, seed, lobby, less
         <small>本局种子 {seed}</small>
       </> : <>
       <p>打倒场上的敌人即可获胜。开局行动点 {AP_PER_TURN}/{AP_LIMIT}，之后每回合开始加 {AP_PER_TURN} 点，最多 {AP_LIMIT} 点。出牌消耗牌面标明的行动点，换人免费，可随时结束回合并保留剩余行动点。</p>
-      <p>普通攻击会随出战角色变化。每打出一张牌，出战角色获得 1 点羁绊，卡面右侧的 4 颗宝石会逐一亮起。集满 4 点后点击出战角色即可释放羁绊技（需要选择目标的再点一次敌人），释放后清零。</p>
+      <p>普通攻击会随出战角色变化。每打出一张牌，出战角色获得 1 点羁绊，卡面右侧的 4 颗宝石会逐一亮起。集满 4 点后点击出战角色释放羁绊技，需要选择目标时再点一次敌人。释放后羁绊清零。</p>
       <p>手牌只有四种：普通攻击（伤害等于攻击力）、防御（本回合减伤 4）、集气（行动点 +1）、抽卡（抽 2 张）。每层破绽使目标受到的伤害 +2，最多 3 层。</p>
       <p>护盾先抵挡伤害，未用完的部分在敌方行动后清除。</p>
       <p>起手 5 张，之后每回合抽 2 张。手牌上限 8，满手时跳过抽牌。牌库空时洗回弃牌再抽，两堆都空时跳过。</p>

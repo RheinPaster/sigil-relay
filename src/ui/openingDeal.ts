@@ -265,8 +265,10 @@ export function playDrawFlights(board: HTMLElement, targets: readonly HTMLElemen
     animations.push(heading, dim)
     const arriving = flights.map(({ card, flight, staged, width, height }) => {
       const destination = center(card.getBoundingClientRect())
-      const tilt = Number.parseFloat(card.style.getPropertyValue("--fan")) || 0
-      const finalPose = `translate(${destination.x - width / 2}px, ${destination.y - height / 2}px) rotate(${tilt}deg)`
+      const transform = new DOMMatrixReadOnly(getComputedStyle(card).transform)
+      const tilt = Math.atan2(transform.b, transform.a) * 180 / Math.PI
+      const scale = card.offsetWidth / width
+      const finalPose = `translate(${destination.x - width / 2}px, ${destination.y - height / 2}px) rotate(${tilt}deg) scale(${scale})`
       const glide = flight.animate([{ transform: staged }, { transform: finalPose }],
         { delay: hold, duration: glideDuration, easing: "cubic-bezier(.38,.02,.25,1)", fill: "both" })
       animations.push(glide)

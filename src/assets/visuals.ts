@@ -5,6 +5,11 @@ import senos from "./hero-senos.jpg"
 import novelle from "./hero-novelle.jpg"
 import andrei from "./hero-andrei.jpg"
 import seranya from "./hero-seranya.jpg"
+import cahir from "./hero-cahir.webp"
+import kaz from "./hero-kaz.webp"
+import joseph from "./hero-joseph.webp"
+import king from "./hero-king.webp"
+import quan from "./boss-quan.webp"
 import attack from "./hand-attack.jpg"
 import guard from "./hand-guard.jpg"
 import focus from "./hand-focus.jpg"
@@ -40,9 +45,11 @@ export const pieces: Record<Hero, { art: string; role: string }> = {
   丙: { art: amethyst, role: "兑现" },
 }
 
-export const portraits: Partial<Record<HeroSpec["bondId"], string>> = {
-  senos, novelle, andrei, seranya,
+export const portraits: Record<HeroSpec["bondId"], string> = {
+  senos, novelle, andrei, seranya, cahir, kaz, joseph, king,
 }
+
+export const bossPortraits: Readonly<Partial<Record<string, string>>> = { quan }
 
 export const handArt: Readonly<Partial<Record<string, string>>> = {
   [NORMAL_ATTACK]: attack,
